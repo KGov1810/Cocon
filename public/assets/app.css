@@ -243,6 +243,12 @@ body:has(dialog[open]) .scene {
   pointer-events: none;
 }
 
+/* Commande en cours : le bouton marche/arrêt « respire » jusqu'à la réponse d'Atlantic. */
+.tool[aria-busy="true"] {
+  opacity: 1;
+  animation: pulse 1100ms ease-in-out infinite;
+}
+
 .tool svg,
 .tile__icon svg {
   width: 22px;
@@ -340,6 +346,15 @@ body:has(dialog[open]) .scene {
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.dial__state .spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+  margin-right: 8px;
+  vertical-align: -1px;
 }
 
 /* Le chiffre : l'entier en très grand, le degré et la décimale à côté. */
@@ -1041,7 +1056,8 @@ dialog.sheet::backdrop {
   dialog.sheet {
     transition-property: opacity, background-color, color;
   }
-  .wave {
+  .wave,
+  .tool[aria-busy="true"] {
     animation: none;
   }
   body:has(dialog[open]) .scene {

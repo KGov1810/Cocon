@@ -11,6 +11,7 @@ import {
   describeRoom,
   describeNext,
   describeOutcome,
+  describeRequest,
   formatClock,
   fillLevel,
   formatTemperature,
@@ -367,5 +368,25 @@ describe("écran : retour de commande", () => {
     assert.equal(shownStatus({ kind: "draft", text: "…", at }, at + 120_000).kind, "draft");
     assert.equal(shownStatus({ kind: "ok", text: "Confirmé", at }, at + 44_999).kind, "ok");
     assert.equal(shownStatus({ kind: "ok", text: "Confirmé", at }, at + 45_000), null);
+  });
+});
+
+describe("écran : demande en cours d'envoi", () => {
+  it("dit ce qui a été demandé à Atlantic", () => {
+    assert.equal(describeRequest(room({ mode: "off" }), "mode", "heat"), "Allumage en chauffage demandé");
+    assert.equal(describeRequest(room({ mode: "off" }), "mode", "dry"), "Allumage en déshumidification demandé");
+    assert.equal(describeRequest(room(), "mode", "cool"), "Passage en froid demandé");
+    assert.equal(describeRequest(room(), "mode", "off"), "Arrêt demandé");
+    assert.equal(describeRequest(room(), "setpoint", 22.5), "Consigne à 22,5° demandée");
+    assert.equal(describeRequest(room(), "fan", "high"), "Vitesse haute demandée");
+    assert.equal(describeRequest(room(), "louver", "swing"), "Balayage demandé");
+    assert.equal(describeRequest(room(), "louver", "2"), "Volets en position 2 demandés");
+    assert.equal(describeRequest(room(), "powerful", true), "Pleine puissance demandée");
+    assert.equal(describeRequest(room(), "powerful", false), "Arrêt de la pleine puissance demandé");
+    assert.equal(describeRequest(room(), "economy", true), "Économie d'énergie demandée");
+    assert.equal(describeRequest(room(), "economy", false), "Arrêt de l'économie d'énergie demandé");
+    assert.equal(describeRequest(room(), "program", true), "Suivi du programme demandé");
+    assert.equal(describeRequest(room(), "program", false), "Arrêt du programme demandé");
+    assert.equal(describeRequest(room(), "schedule", {}), "Enregistrement du programme demandé");
   });
 });

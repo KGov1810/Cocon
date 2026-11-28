@@ -16,7 +16,7 @@ iPhone (appli web Cocon)  →  Worker Cloudflare « cocon »  →  Cloud Atlanti
 | Programme | Lit les programmes chaud et froid, calcule le prochain changement à l'heure du logement, valide un jour de programme et le traduit en écritures. Gère aussi la dérogation jusqu'au prochain changement. | `src/program.js` |
 | Absence | Lit l'état sur le hub ; valide une fenêtre ; prépare le PUT du logement. | `src/absence.js` |
 | Commandes | Lit l'état (avec un cache de 60 s pour les commandes), exécute les écritures et suit leur confirmation. Gère aussi l'absence. | `src/commands.js`, `src/errors.js` |
-| Tableau de bord : état et envois | État de l'écran, lecture toutes les 20 s, envoi des commandes (une à la fois par pièce), valeurs affichées avant confirmation, enchaînement des panneaux. | `public/index.html`, `public/assets/app.*` |
+| Tableau de bord : état et envois | État de l'écran, lecture toutes les 20 s, envoi des commandes (une à la fois par pièce), valeurs affichées dès la confirmation d'Atlantic (la consigne, elle, tout de suite), enchaînement des panneaux. | `public/index.html`, `public/assets/app.*` |
 | Tableau de bord : écran de la pièce | Une pièce à la fois, colorée selon son état : onglets, marche/arrêt, bandeau, consigne réglée au doigt, niveau et vague, lignes d'état, quatre tuiles, couleur de la barre d'état. | `public/assets/room-view.js` |
 | Tableau de bord : panneaux de réglages | Contenu des panneaux Mode, Vitesse, Volets, Options et Programme. | `public/assets/settings-view.js` |
 | Logique d'affichage et éléments partagés | Calculs sans DOM, testés (`test/logic.test.js`) ; icônes, choix, interrupteurs, poignée, en-tête, ligne d'état et fermeture des panneaux. | `public/assets/logic.js`, `public/assets/ui.js` |
@@ -73,11 +73,14 @@ Téléphone                    Relais                               Atlantic
    │                             │ POST executions/writecapability ──▶ │ → n° d'exécution
    │                             │ GET executions/<n> (≈ 9 s max) ───▶ │ 1 attente, 2 en cours, 3 terminé
    │ ◀── 200 confirmé / 202 en attente / 4xx-5xx refus                 │
-   │ affiche la valeur demandée jusqu'à ce qu'Atlantic la renvoie (90 s max)
+   │ confirmé : affiche la nouvelle valeur jusqu'à ce qu'Atlantic la renvoie (90 s max)
+   │ en attente : rien ne change avant que la lecture suivante la montre
 ```
 
 - **Une commande à la fois par pièce.** Les choix de la pièce sont désactivés
-  pendant l'envoi.
+  pendant l'envoi, et l'écran dit ce qui a été demandé à Atlantic.
+- **L'écran ne montre que ce qu'Atlantic a confirmé.** Le mode (et donc la couleur),
+  la vitesse, les volets et les options changent à la confirmation, pas à l'appui.
 - **Consigne** : glissée au doigt, la valeur suit le geste et part quand le doigt se
   lève (un seul envoi par geste). Au curseur natif (clavier, VoiceOver), elle part
   1,2 s après le dernier réglage.

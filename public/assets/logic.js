@@ -24,6 +24,32 @@ export function describeOutcome({ status, elapsedMs }) {
     : "Envoyé. Atlantic n'a pas encore confirmé, l'affichage se mettra à jour.";
 }
 
+/** Ce qui vient d'être demandé à Atlantic, affiché tant qu'il n'a pas répondu. */
+export function describeRequest(room, setting, value) {
+  const on = (yes, no) => (value ? yes : no);
+  switch (setting) {
+    case "mode":
+      if (value === "off") return "Arrêt demandé";
+      return `${room.mode === "off" ? "Allumage" : "Passage"} en ${MODE_LABEL[value].toLowerCase()} demandé`;
+    case "setpoint":
+      return `Consigne à ${formatTemperature(value)} demandée`;
+    case "fan":
+      return `Vitesse ${FAN_LABEL[value].toLowerCase()} demandée`;
+    case "louver":
+      return value === "swing" ? "Balayage demandé" : `Volets en position ${value} demandés`;
+    case "powerful":
+      return on("Pleine puissance demandée", "Arrêt de la pleine puissance demandé");
+    case "economy":
+      return on("Économie d'énergie demandée", "Arrêt de l'économie d'énergie demandé");
+    case "program":
+      return on("Suivi du programme demandé", "Arrêt du programme demandé");
+    case "schedule":
+      return "Enregistrement du programme demandé";
+    default:
+      return "Réglage demandé";
+  }
+}
+
 const HEATING = new Set(["heat"]);
 const COOLING = new Set(["cool", "dry"]);
 

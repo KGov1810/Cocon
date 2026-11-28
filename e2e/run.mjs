@@ -128,13 +128,16 @@ async function journey(browser, url) {
     await page.locator("#sheet button", { hasText: "Fermer" }).click();
   });
 
-  await step("panneau Volets : un choix envoie et ferme", async () => {
+  await step("panneau Volets : un choix envoie, ferme, et la tuile change à la confirmation", async () => {
     await openTile(page, 2);
+    const before = await page.locator("#tiles .tile").nth(2).innerText();
     await page.locator("#sheet .chip", { hasText: "Position 2" }).click();
     await page.waitForTimeout(300);
     assert.ok(!(await page.isVisible("dialog#sheet[open]")));
-    assert.match(await page.locator("#tiles .tile").nth(2).innerText(), /Pos\. 2/);
+    assert.equal(await page.locator("#tiles .tile").nth(2).innerText(), before, "pas avant la réponse d'Atlantic");
+    assert.equal(await text(page, "#status-line"), "Volets en position 2 demandés");
     await waitConfirmed(page);
+    assert.match(await page.locator("#tiles .tile").nth(2).innerText(), /Pos\. 2/);
   });
 
   await step("panneau Options : un appui ne ferme pas, un grand tirage ferme", async () => {
@@ -193,11 +196,19 @@ async function journey(browser, url) {
     await page.locator("#ribbon-text", { hasNotText: "Absence" }).waitFor(CONFIRMED);
   });
 
-  await step("rallumer une pièce arrêtée", async () => {
+  await step("rallumer : l'écran attend la réponse d'Atlantic avant de prendre la couleur", async () => {
     assert.equal(await page.getAttribute("#app", "data-mode"), "off");
     await page.click("#power");
+    await page.waitForTimeout(200);
+    assert.equal(await page.getAttribute("#app", "data-mode"), "off", "pas de couleur avant la réponse");
+    assert.equal(await text(page, "#dial-state"), "ENVOI À ATLANTIC…");
+    assert.match(await text(page, "#status-line"), /^Allumage en .+ demandé$/);
+    assert.equal(await text(page, "#send-line"), "En attente de la réponse d'Atlantic…");
+    assert.equal(await page.getAttribute("#power", "aria-busy"), "true");
     await waitConfirmed(page);
     assert.notEqual(await page.getAttribute("#app", "data-mode"), "off");
+    assert.equal(await page.getAttribute("#power", "aria-busy"), "false");
+    assert.doesNotMatch(await text(page, "#dial-state"), /ENVOI/);
   });
 
   await step("clavier : le curseur règle et envoie la consigne", async () => {

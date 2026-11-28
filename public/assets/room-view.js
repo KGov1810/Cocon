@@ -257,6 +257,7 @@ export function createRoomView(handlers) {
    * @param {object} next.room            pièce active
    * @param {object|null} next.absence    absence renvoyée par le relais
    * @param {boolean} next.busy           une commande est en cours pour la pièce
+   * @param {string|null} next.request    ce qui a été demandé à Atlantic, tant qu'il n'a pas répondu
    * @param {object|null} next.status     retour de commande à montrer (voir shownStatus)
    * @param {string|null} next.updatedAt  date de la dernière lecture
    * @param {string|null} next.onMode     mode de rallumage d'une pièce arrêtée
@@ -311,7 +312,9 @@ export function createRoomView(handlers) {
       hint.textContent = idleHint;
     }
     number.toggleAttribute("data-dim", !on || !adjustable);
-    stateLabel.textContent = room.available ? (absent ? "Absence" : MODE_SHORT[room.mode]) : "Hors ligne";
+    // Une commande part : on le dit à la place du mode, qui ne change qu'à la réponse d'Atlantic.
+    if (ctx.request) stateLabel.replaceChildren(el("span", { class: "spinner", "aria-hidden": "true" }), "Envoi à Atlantic…");
+    else stateLabel.textContent = room.available ? (absent ? "Absence" : MODE_SHORT[room.mode]) : "Hors ligne";
     measured.textContent =
       room.mode === "fan"
         ? "Température de la pièce, ventilation seule"
@@ -359,6 +362,7 @@ export function createRoomView(handlers) {
   function renderBar(on) {
     power.hidden = !room.available;
     power.disabled = ctx.busy;
+    power.setAttribute("aria-busy", ctx.busy ? "true" : "false");
     power.setAttribute("aria-pressed", on ? "true" : "false");
     power.setAttribute("aria-label", on ? `Éteindre : ${room.name}` : `Allumer : ${room.name}`);
 
@@ -383,7 +387,7 @@ export function createRoomView(handlers) {
 
   /** Ligne d'état, conflit multi-split, retour de commande (ou heure de mise à jour). */
   function renderStatus(on, absent) {
-    $("status-line").textContent = describeRoom(room, { absent, onMode: ctx.onMode });
+    $("status-line").textContent = ctx.request ?? describeRoom(room, { absent, onMode: ctx.onMode });
     const conflict = on && !absent ? conflictWith(rooms, room.id, room.mode) : null;
     $("conflict-line").hidden = !conflict;
     $("conflict-line").textContent = conflict

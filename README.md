@@ -105,8 +105,16 @@ changer de pièce. Tout l'écran prend la couleur de l'état :
   et **Options** (pleine puissance, économie d'énergie). Un choix s'applique et
   referme le panneau ; tirer la poignée vers le bas le ferme aussi.
 
-**Sous le chiffre**, une ligne suit la dernière commande : « Envoi à Atlantic… »,
-puis « Confirmé par Atlantic en 2,1 s », un message d'attente ou la raison d'un refus.
+**Pendant un envoi**, l'écran garde l'état actuel : la couleur, les tuiles et
+l'interrupteur ne changent qu'une fois la demande confirmée par Atlantic (en général
+2 s). En attendant, « Envoi à Atlantic… » remplace le mode au-dessus du chiffre, la
+ligne du bas dit ce qui a été demandé (« Allumage en chauffage demandé ») et le
+bouton marche/arrêt clignote doucement. Seule la consigne suit le doigt tout de suite.
+
+**Sous le chiffre**, une ligne suit la dernière commande : « En attente de la réponse
+d'Atlantic… », puis « Confirmé par Atlantic en 2,1 s », un message d'attente ou la
+raison d'un refus. Si Atlantic n'a pas confirmé au bout de 9 s environ, l'écran
+change dès que la lecture suivante montre le nouvel état.
 L'écran se met à jour toutes les 20 s quand l'appli est ouverte, et dès qu'on y
 revient.
 

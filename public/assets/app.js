@@ -11,7 +11,7 @@
  */
 
 import { api, el } from "./api.js";
-import { MODE_LABEL, applyOptimistic, conflictWith, describeOutcome, powerOnMode, shownStatus } from "./logic.js";
+import { MODE_LABEL, applyOptimistic, conflictWith, describeOutcome, describeRequest, powerOnMode, shownStatus } from "./logic.js";
 import { createSignin, signOut } from "./session.js";
 import { enableSheetDismiss, icon, sheetGrab, sheetStatus } from "./ui.js";
 import { editorView, openEditor, reloadEditor } from "./program-editor.js";
@@ -23,6 +23,7 @@ const POLL_MS = 20_000;
 const OPTIMISTIC_MS = 90_000;
 const SETPOINT_DEBOUNCE_MS = 1200;
 const BUSY_TEXT = "Une commande est déjà en cours pour cette pièce : réessayez dans un instant.";
+const WAITING_TEXT = "En attente de la réponse d'Atlantic…";
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,7 +36,7 @@ const state = {
   error: null,
   loading: false,
   optimistic: new Map(), // id → { champ: { value, until } }
-  busy: new Set(), // pièces dont une commande est en cours
+  busy: new Map(), // pièce → ce qui a été demandé, tant qu'Atlantic n'a pas répondu
   status: new Map(), // id → { kind, text, at }
   drafts: new Map(), // id → minuterie de la consigne en cours de réglage (clavier, VoiceOver)
   confirmMode: null, // { id, mode } : mode en conflit qui attend une confirmation
@@ -119,26 +120,37 @@ async function refresh() {
   }
 }
 
-/** Envoie une commande ; renvoie true si Atlantic l'a acceptée (confirmée ou en attente). */
+/**
+ * Envoie une commande ; renvoie true si Atlantic l'a acceptée (confirmée ou en attente).
+ *
+ * L'écran ne montre que ce qu'Atlantic a confirmé : la nouvelle valeur (mode,
+ * vitesse, volets, options) ne s'affiche qu'à la confirmation, ou à la
+ * prochaine lecture si Atlantic tarde. Seule la consigne s'affiche tout de
+ * suite, puisque c'est le chiffre que le doigt vient de choisir.
+ */
 async function send(room, setting, value, patch) {
   if (state.busy.has(room.id)) return false;
-  state.busy.add(room.id);
+  state.busy.set(room.id, describeRequest(room, setting, value));
   state.confirmMode = null;
-  if (patch) setOptimistic(room.id, patch);
+  const instant = setting === "setpoint";
+  if (patch && instant) setOptimistic(room.id, patch);
   if (setting === "mode") rememberMode(room.id, value);
-  setStatus(room.id, "sending", "Envoi à Atlantic…");
+  setStatus(room.id, "sending", WAITING_TEXT);
   render();
   try {
     const result = await api("POST", `/api/rooms/${room.id}`, { setting, value });
-    setStatus(room.id, result.status === "confirmed" ? "ok" : "pending", describeOutcome(result));
-    setTimeout(refresh, result.status === "confirmed" ? 1500 : 8000);
+    const confirmed = result.status === "confirmed";
+    // Confirmé : affiché sans attendre qu'Atlantic relise sa propre valeur (il met quelques secondes).
+    if (patch && confirmed) setOptimistic(room.id, patch);
+    setStatus(room.id, confirmed ? "ok" : "pending", describeOutcome(result));
+    setTimeout(refresh, confirmed ? 1500 : 8000);
     return true;
   } catch (err) {
     if (err.status === 401) {
       showSignin(err.message);
       return false;
     }
-    dropOptimistic(room.id, patch);
+    if (instant) dropOptimistic(room.id, patch);
     setStatus(room.id, "error", err.message);
     refresh();
     return false;
@@ -252,6 +264,7 @@ function renderRoom() {
     room,
     absence: state.absence,
     busy: state.busy.has(room.id),
+    request: state.busy.get(room.id) ?? null,
     status: shownStatus(state.status.get(room.id), Date.now()),
     updatedAt: state.updatedAt,
     onMode: room.mode === "off" ? onModeFor(room) : null,
@@ -280,7 +293,9 @@ function renderSheet() {
 
   // Dans le panneau, l'encadré d'alerte remplace le message de confirmation.
   const shown = current?.kind === "confirm" ? null : shownStatus(current, Date.now());
-  const status = sheetStatus(shown, room.available ? null : "Unité hors ligne : réglages indisponibles.");
+  // Pendant l'envoi, le panneau rappelle ce qui a été demandé (l'interrupteur ne bouge qu'à la réponse).
+  const request = shown?.kind === "sending" ? state.busy.get(id) : null;
+  const status = sheetStatus(request ? { ...shown, text: `${request}. ${shown.text}` } : shown, room.available ? null : "Unité hors ligne : réglages indisponibles.");
 
   const view =
     kind === "program" && state.editor?.roomId === id && room.program
