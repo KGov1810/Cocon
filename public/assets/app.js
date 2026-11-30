@@ -4,14 +4,16 @@
  *
  * - L'état vient de GET /api/state, relu toutes les 20 s quand l'appli est
  *   visible (et aussitôt quand on y revient).
- * - Chaque commande part vers POST /api/rooms/<id>. La valeur demandée s'affiche
- *   tout de suite ; elle reste affichée jusqu'à ce qu'Atlantic la renvoie (90 s max).
+ * - Chaque commande part vers POST /api/rooms/<id>. L'écran ne montre que ce
+ *   qu'Atlantic a confirmé (seule la consigne suit le doigt tout de suite) ; une
+ *   valeur confirmée reste affichée jusqu'à ce qu'Atlantic la renvoie (90 s max).
  * - Une seule commande à la fois par pièce. La consigne part quand le doigt se
- *   lève ; au clavier ou avec VoiceOver, 1,2 s après le dernier réglage.
+ *   lève ; au clavier ou avec VoiceOver, 1,2 s après le dernier réglage (ou dès la
+ *   fin de la commande en cours).
  */
 
 import { api, el } from "./api.js";
-import { MODE_LABEL, applyOptimistic, conflictWith, describeOutcome, describeRequest, powerOnMode, shownStatus } from "./logic.js";
+import { MODE_LABEL, applyOptimistic, canAdjust, conflictWith, describeOutcome, describeRequest, powerOnMode, shownStatus } from "./logic.js";
 import { createSignin, signOut } from "./session.js";
 import { enableSheetDismiss, icon, sheetGrab, sheetStatus } from "./ui.js";
 import { editorView, openEditor, reloadEditor } from "./program-editor.js";
@@ -31,7 +33,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   raw: [], // pièces telles que renvoyées par le relais
-  view: [], // pièces affichées (avec les valeurs en attente de confirmation)
+  view: [], // pièces affichées : état lu, plus les valeurs confirmées pas encore relues et la consigne en cours
   updatedAt: null,
   error: null,
   loading: false,
@@ -175,6 +177,23 @@ function commitSetpoint(id, value) {
   else render();
 }
 
+/**
+ * Consigne réglée au clavier ou avec VoiceOver, prête à partir. Si une autre
+ * commande est partie entre-temps, elle attend sa fin (une seule à la fois) ;
+ * si la pièce ne se règle plus (arrêtée entre-temps), elle est abandonnée.
+ */
+function sendDraft(id, value) {
+  const room = roomById(id);
+  if (state.busy.has(id) && room) {
+    state.drafts.set(id, setTimeout(() => sendDraft(id, value), 500));
+    return;
+  }
+  state.drafts.delete(id);
+  if (room && canAdjust(room)) return send(room, "setpoint", value, { setpoint: value });
+  dropOptimistic(id, { setpoint: value });
+  render();
+}
+
 /** Curseur natif (clavier, VoiceOver) : la consigne part après le dernier réglage. */
 function draftSetpoint(id, value) {
   const room = roomById(id);
@@ -187,18 +206,11 @@ function draftSetpoint(id, value) {
   setOptimistic(id, { setpoint: value });
   setStatus(id, "draft", "Envoi dans un instant…");
   clearTimeout(state.drafts.get(id));
-  state.drafts.set(
-    id,
-    setTimeout(() => {
-      state.drafts.delete(id);
-      const current = roomById(id);
-      if (current) send(current, "setpoint", value, { setpoint: value });
-    }, SETPOINT_DEBOUNCE_MS),
-  );
+  state.drafts.set(id, setTimeout(() => sendDraft(id, value), SETPOINT_DEBOUNCE_MS));
   render();
 }
 
-/** Renvoie true si la commande est partie (et non en attente de confirmation). */
+/** Renvoie true si la commande est partie (false : l'alerte de conflit attend un second appui). */
 function chooseMode(id, mode) {
   const room = roomById(id);
   if (!room || room.mode === mode) return true;

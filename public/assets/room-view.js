@@ -253,7 +253,7 @@ export function createRoomView(handlers) {
 
   /**
    * @param {object} next
-   * @param {object[]} next.rooms         pièces affichées (valeurs en attente comprises)
+   * @param {object[]} next.rooms         pièces affichées (valeurs confirmées pas encore relues comprises)
    * @param {object} next.room            pièce active
    * @param {object|null} next.absence    absence renvoyée par le relais
    * @param {string|null} next.request    ce qui a été demandé à Atlantic, tant qu'il n'a pas répondu

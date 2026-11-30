@@ -75,6 +75,7 @@ Téléphone                    Relais                               Atlantic
    │ ◀── 200 confirmé / 202 en attente / 4xx-5xx refus                 │
    │ confirmé : affiche la nouvelle valeur jusqu'à ce qu'Atlantic la renvoie (90 s max)
    │ en attente : rien ne change avant que la lecture suivante la montre
+   │ (sauf la consigne, affichée dès le geste)
 ```
 
 - **Une commande à la fois par pièce.** Les choix de la pièce sont désactivés
@@ -83,7 +84,8 @@ Téléphone                    Relais                               Atlantic
   la vitesse, les volets et les options changent à la confirmation, pas à l'appui.
 - **Consigne** : glissée au doigt, la valeur suit le geste et part quand le doigt se
   lève (un seul envoi par geste). Au curseur natif (clavier, VoiceOver), elle part
-  1,2 s après le dernier réglage.
+  1,2 s après le dernier réglage ; si une autre commande est partie entre-temps,
+  elle part dès que celle-ci a sa réponse.
 - **Programme actif** : la commande passe d'abord en dérogation (capacité 157),
   sinon le programme reprendrait la main.
 - **Multi-split** : passer en chaud pendant que l'autre pièce refroidit, ou

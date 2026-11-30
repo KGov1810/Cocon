@@ -239,6 +239,28 @@ async function journey(browser, url) {
     await page.waitForTimeout(2500);
   });
 
+  await step("clavier puis autre commande : la consigne part juste après", async () => {
+    await page.focus("#setpoint");
+    await page.keyboard.press("ArrowUp");
+    const wanted = Number(await page.inputValue("#setpoint"));
+    // Dans la pause d'1,2 s avant l'envoi de la consigne, on change la vitesse.
+    await openTile(page, 1);
+    await page.locator("#sheet .chip[aria-pressed=false]").first().click();
+    await page.locator("#status-line", { hasText: /^Consigne à .+ demandée$/ }).waitFor(CONFIRMED);
+    await waitConfirmed(page);
+    // Chez Atlantic (faux cloud : la valeur apparaît 3 s après l'envoi).
+    const name = await text(page, "#tabs .tab[aria-pressed=true] .tab__name");
+    let real = null;
+    for (let i = 0; i < 12 && real !== wanted; i += 1) {
+      await page.waitForTimeout(500);
+      real = await page.evaluate(
+        async (n) => (await (await fetch("/api/state")).json()).rooms.find((r) => r.name === n).setpoint,
+        name,
+      );
+    }
+    assert.equal(real, wanted);
+  });
+
   await step("menu « … » : actualiser, diagnostic, déconnexion", async () => {
     await page.click("#open-more");
     await page.waitForSelector("dialog#more[open]");
