@@ -4,8 +4,9 @@
  *
  * 1. Parcours complet du tableau de bord (gestes, panneaux, absence,
  *    programme, marche/arrêt, clavier, déconnexion).
- * 2. Mise en page : petit écran, grand écran, animations réduites.
- * 3. Accessibilité (axe-core) sur chaque écran, en clair et en sombre.
+ * 2. Atlantic qui ne confirme pas : l'écran garde son état jusqu'à la lecture suivante.
+ * 3. Mise en page : petit écran, grand écran, animations réduites.
+ * 4. Accessibilité (axe-core) sur chaque écran, en clair et en sombre.
  *
  * Le script s'arrête au premier échec et l'explique ; il renvoie un code
  * d'erreur pour pouvoir servir dans une vérification automatique.
@@ -225,8 +226,11 @@ async function journey(browser, url) {
   await step("clavier pendant un envoi : message et consigne inchangée", async () => {
     await page.waitForTimeout(500);
     const before = await page.inputValue("#setpoint");
+    assert.match(await text(page, "#dial-hint"), /↕/, "réglable avant l'envoi");
     await openTile(page, 1);
     await page.locator("#sheet .chip[aria-pressed=false]").first().click();
+    await page.waitForTimeout(300);
+    assert.doesNotMatch(await text(page, "#dial-hint"), /↕/, "pas proposé pendant l'envoi");
     await page.focus("#setpoint");
     await page.keyboard.press("ArrowUp");
     assert.match(await text(page, "#send-line"), /déjà en cours/);
@@ -254,7 +258,39 @@ async function journey(browser, url) {
   await page.context().close();
 }
 
-/* ---------- 2. Mise en page ---------- */
+/* ---------- 2. Atlantic qui ne confirme pas ---------- */
+
+async function silentAtlantic(browser) {
+  console.log("Atlantic sans confirmation");
+  const server = await startServer({ silent: true });
+  const page = await openPage(browser);
+  try {
+    await signIn(page, server.url);
+    await page.locator("#tabs .tab").nth(1).click();
+    await page.waitForTimeout(400);
+
+    await step("sans confirmation, l'écran garde son état", async () => {
+      assert.equal(await page.getAttribute("#app", "data-mode"), "off");
+      await page.click("#power");
+      // Le relais suit l'exécution environ 9 s, puis répond « pas encore confirmé ».
+      await page.locator("#send-line", { hasText: "pas encore confirmé" }).waitFor({ timeout: 20_000 });
+      assert.equal(await page.getAttribute("#app", "data-mode"), "off");
+      assert.equal(await page.getAttribute("#power", "aria-busy"), "false");
+      assert.doesNotMatch(await text(page, "#dial-state"), /ENVOI/);
+    });
+
+    await step("puis il change quand la lecture suivante montre le nouveau mode", async () => {
+      await page.waitForFunction(() => document.getElementById("app").dataset.mode !== "off", null, { timeout: 15_000 });
+    });
+
+    await step("aucune erreur dans la console", async () => assert.deepEqual(page.errors, []));
+  } finally {
+    await page.context().close();
+    await server.close();
+  }
+}
+
+/* ---------- 3. Mise en page ---------- */
 
 async function layouts(browser, url) {
   console.log("Mise en page");
@@ -275,7 +311,7 @@ async function layouts(browser, url) {
   }
 }
 
-/* ---------- 3. Accessibilité ---------- */
+/* ---------- 4. Accessibilité ---------- */
 
 async function accessibility(browser, url) {
   for (const colorScheme of ["light", "dark"]) {
@@ -332,6 +368,7 @@ const browser = await chromium.launch();
 let failed = false;
 try {
   await journey(browser, server.url);
+  await silentAtlantic(browser);
   await layouts(browser, server.url);
   await accessibility(browser, server.url);
   console.log(`\n${passed} vérifications réussies.`);

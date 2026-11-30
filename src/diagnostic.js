@@ -10,7 +10,7 @@
 import { AtlanticError } from "./atlantic.js";
 
 /** Capacité qui déclare les consommations suivies par le logement. */
-export const CONSUMPTION_CAPABILITY = 164;
+const CONSUMPTION_CAPABILITY = 164;
 
 /** Bits 1 à 64 de la capacité 164 : compteurs (gaz, électricité, fioul…). */
 const CONSUMPTION_METER_BITS = 127;
@@ -26,7 +26,7 @@ const SENSITIVE_KEY =
 /** Champs du logement conservés (tout le reste est ignoré). */
 const SETUP_FIELDS = ["id", "name", "type", "rateLimit", "numberOfRooms", "zones"];
 
-export function redact(value) {
+function redact(value) {
   if (Array.isArray(value)) return value.map(redact);
   if (value && typeof value === "object") {
     return Object.fromEntries(

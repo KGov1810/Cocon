@@ -15,9 +15,9 @@
  */
 
 /** Une clé : 24 à 256 caractères parmi lettres, chiffres, « - » et « _ ». */
-export const KEY_PATTERN = /^[A-Za-z0-9_-]{24,256}$/;
+const KEY_PATTERN = /^[A-Za-z0-9_-]{24,256}$/;
 
-export const SESSION_COOKIE = "cocon_key";
+const SESSION_COOKIE = "cocon_key";
 
 /** Durée de validité du cookie : 180 jours, puis nouvelle saisie de la clé. */
 const SESSION_MAX_AGE_S = 180 * 24 * 3600;
@@ -79,7 +79,7 @@ export async function matchKey(given, env) {
 }
 
 /** Valeur d'un cookie de la requête, ou null. */
-export function readCookie(request, name) {
+function readCookie(request, name) {
   const header = request.headers.get("Cookie") || "";
   for (const part of header.split(";")) {
     const separator = part.indexOf("=");

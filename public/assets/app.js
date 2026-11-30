@@ -134,7 +134,6 @@ async function send(room, setting, value, patch) {
   state.confirmMode = null;
   const instant = setting === "setpoint";
   if (patch && instant) setOptimistic(room.id, patch);
-  if (setting === "mode") rememberMode(room.id, value);
   setStatus(room.id, "sending", WAITING_TEXT);
   render();
   try {
@@ -142,6 +141,8 @@ async function send(room, setting, value, patch) {
     const confirmed = result.status === "confirmed";
     // Confirmé : affiché sans attendre qu'Atlantic relise sa propre valeur (il met quelques secondes).
     if (patch && confirmed) setOptimistic(room.id, patch);
+    // Mode de rallumage : seulement un mode confirmé (sinon, la lecture suivante le retiendra).
+    if (setting === "mode" && confirmed) rememberMode(room.id, value);
     setStatus(room.id, confirmed ? "ok" : "pending", describeOutcome(result));
     setTimeout(refresh, confirmed ? 1500 : 8000);
     return true;
@@ -263,7 +264,6 @@ function renderRoom() {
     rooms: state.view,
     room,
     absence: state.absence,
-    busy: state.busy.has(room.id),
     request: state.busy.get(room.id) ?? null,
     status: shownStatus(state.status.get(room.id), Date.now()),
     updatedAt: state.updatedAt,

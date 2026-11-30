@@ -10,6 +10,10 @@
  * - une exécution est « en attente », puis « en cours », puis terminée après 1,2 s ;
  * - la nouvelle valeur n'apparaît dans la vue du logement qu'après 3 s ;
  * - une absence est appliquée au hub 1 s après son enregistrement.
+ *
+ * Avec { silent: true }, Atlantic ne confirme jamais une commande (exécution
+ * « en cours » sans fin), mais l'applique quand même : c'est le cas où le
+ * relais répond « envoyé, pas encore confirmé ».
  */
 
 import { readFile } from "node:fs/promises";
@@ -44,7 +48,7 @@ const ENV = {
 };
 
 /** Faux cloud Atlantic, sous forme de fonction fetch. */
-function fakeAtlantic() {
+function fakeAtlantic({ silent = false } = {}) {
   const setup = makeSetup();
   const executions = new Map();
   let nextExecution = 7000;
@@ -93,7 +97,7 @@ function fakeAtlantic() {
     const execution = pathname.match(/^\/magellan\/executions\/(\d+)$/);
     if (execution) {
       const age = Date.now() - executions.get(Number(execution[1]));
-      return reply(200, { state: age < 600 ? 1 : age < 1200 ? 2 : 3 });
+      return reply(200, { state: age < 600 ? 1 : age < 1200 || silent ? 2 : 3 });
     }
     return reply(404, {});
   };
@@ -126,12 +130,13 @@ async function serveFile(pathname, headers) {
 
 /**
  * Démarre le serveur sur un port libre, avec un faux cloud neuf.
+ * @param {{ silent?: boolean }} [options] silent : Atlantic ne confirme jamais
  * @returns {Promise<{ url: string, close: () => Promise<void> }>}
  */
-export async function startServer() {
+export async function startServer(options) {
   resetTokenCache();
   resetSetupCache();
-  const fetchImpl = fakeAtlantic();
+  const fetchImpl = fakeAtlantic(options);
   const headers = await readHeaders();
 
   const server = http.createServer(async (req, res) => {

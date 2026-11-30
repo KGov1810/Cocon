@@ -11,7 +11,7 @@
  * avec un code exploitable par l'application.
  */
 
-export const DEFAULT_API = "https://apis.groupe-atlantic.com";
+const DEFAULT_API = "https://apis.groupe-atlantic.com";
 
 /** Délai maximal d'une requête vers Atlantic, en millisecondes. */
 const REQUEST_TIMEOUT_MS = 15000;

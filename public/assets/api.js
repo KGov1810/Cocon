@@ -7,7 +7,7 @@
  */
 
 /** Erreur renvoyée par l'API, avec un message prêt à afficher. */
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(status, code, message) {
     super(message);
     this.status = status;

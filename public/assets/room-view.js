@@ -256,8 +256,8 @@ export function createRoomView(handlers) {
    * @param {object[]} next.rooms         pièces affichées (valeurs en attente comprises)
    * @param {object} next.room            pièce active
    * @param {object|null} next.absence    absence renvoyée par le relais
-   * @param {boolean} next.busy           une commande est en cours pour la pièce
    * @param {string|null} next.request    ce qui a été demandé à Atlantic, tant qu'il n'a pas répondu
+   *                                      (null : aucune commande en cours pour la pièce)
    * @param {object|null} next.status     retour de commande à montrer (voir shownStatus)
    * @param {string|null} next.updatedAt  date de la dernière lecture
    * @param {string|null} next.onMode     mode de rallumage d'une pièce arrêtée
@@ -266,7 +266,8 @@ export function createRoomView(handlers) {
     ctx = next;
     rooms = next.rooms;
     room = next.room;
-    if (canAdjust(room)) idleHint = rooms.length > 1 ? "Glissez ↕ pour régler · ↔ pour changer de pièce" : "Glissez vers le haut ou le bas pour régler";
+    // Pendant un envoi, la consigne ne peut pas partir : on ne propose pas de la régler.
+    if (canAdjust(room) && !next.request) idleHint = rooms.length > 1 ? "Glissez ↕ pour régler · ↔ pour changer de pièce" : "Glissez vers le haut ou le bas pour régler";
     else idleHint = rooms.length > 1 ? "Glissez ↔ pour changer de pièce" : "";
     for (const node of sections) node.hidden = false;
     render();
@@ -361,8 +362,8 @@ export function createRoomView(handlers) {
   /** Marche/arrêt et bandeau : absence en cours, sinon programme de la pièce. */
   function renderBar(on) {
     power.hidden = !room.available;
-    power.disabled = ctx.busy;
-    power.setAttribute("aria-busy", ctx.busy ? "true" : "false");
+    power.disabled = Boolean(ctx.request);
+    power.setAttribute("aria-busy", ctx.request ? "true" : "false");
     power.setAttribute("aria-pressed", on ? "true" : "false");
     power.setAttribute("aria-label", on ? `Éteindre : ${room.name}` : `Allumer : ${room.name}`);
 

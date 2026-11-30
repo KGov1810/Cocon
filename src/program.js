@@ -38,7 +38,7 @@ const DAY_MINUTES = 1440;
 const MAX_OVERRIDE_MINUTES = 1440;
 
 /** Lit un jour stocké ; une valeur illisible donne un jour vide. */
-export function parseDay(raw) {
+function parseDay(raw) {
   let rows;
   try {
     rows = JSON.parse(raw);
@@ -59,20 +59,20 @@ export function parseDay(raw) {
 }
 
 /** Écrit un jour au format de l'unité ; `offSetpoint` remplit la consigne des créneaux Arrêt. */
-export function serializeDay(slots, offSetpoint) {
+function serializeDay(slots, offSetpoint) {
   const rows = slots.map((s) => (s.off ? [s.minutes, offSetpoint, EXTENDED_OFF] : [s.minutes, s.setpoint, 0]));
   while (rows.length < STORED_SLOTS) rows.push([0, 0, 0]);
   return JSON.stringify(rows);
 }
 
 /** Jour (0 = lundi) et minute courants à l'heure du logement. */
-export function localClock(now, offsetSeconds) {
+function localClock(now, offsetSeconds) {
   const d = new Date(now + offsetSeconds * 1000);
   return { day: (d.getUTCDay() + 6) % 7, minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
 }
 
 /** Prochain créneau après l'instant donné, sur une semaine glissante ; null s'il n'y en a aucun. */
-export function nextChange(days, clock) {
+function nextChange(days, clock) {
   for (let ahead = 0; ahead <= DAYS; ahead += 1) {
     const day = (clock.day + ahead) % DAYS;
     for (const slot of days[day]) {
@@ -90,7 +90,7 @@ export function nextChange(days, clock) {
 }
 
 /** Programme suivi dans un mode donné (null : aucun, par exemple en ventilation). */
-export function scheduleKindFor(mode) {
+function scheduleKindFor(mode) {
   if (mode === "heat") return "heat";
   if (mode === "cool" || mode === "dry") return "cool";
   return null;
