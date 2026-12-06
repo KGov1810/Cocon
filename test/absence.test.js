@@ -157,3 +157,24 @@ describe("programmation de l'absence", () => {
     assert.equal(puts.length, 0);
   });
 });
+
+describe("absence et mémoire du relais", () => {
+  const roomCommand = (roomId, body) =>
+    new Request(`${ORIGIN}/api/rooms/${roomId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN, ...cookie },
+      body: JSON.stringify(body),
+    });
+
+  it("oublie les valeurs retenues des pièces : le hub vient de les arrêter ou de les relancer", async () => {
+    // Le faux Atlantic ne montre jamais les écritures : le Salon y reste à l'arrêt.
+    const { fetchImpl } = fakeAtlantic();
+    const time = fakeTime();
+    await handleApi(roomCommand(1003, { setting: "mode", value: "heat" }), ENV, { fetchImpl, ...time });
+    const absence = await handleApi(clearAbsence(), ENV, { fetchImpl, ...time });
+    assert.equal(absence.status, 200);
+    // Le relais ne suppose plus le chauffage d'avant : il suit Atlantic (Salon à l'arrêt).
+    const res = await handleApi(roomCommand(1003, { setting: "setpoint", value: 26 }), ENV, { fetchImpl, ...time });
+    assert.equal((await res.json()).error.code, "INVALID_STATE");
+  });
+});

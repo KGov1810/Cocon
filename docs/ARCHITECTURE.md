@@ -101,8 +101,9 @@ Téléphone                    Relais                               Atlantic
 - **Mémoire du relais** : l'état lu reste valable 60 s pour préparer une commande
   (sans relecture de ≈ 2 s). Les valeurs qu'Atlantic vient de confirmer y sont
   ajoutées, car sa vue du logement met quelques secondes à les montrer : elles
-  s'effacent dès qu'une lecture les montre, au bout de 90 s, ou si une commande
-  suivante reste sans confirmation. Ce que le téléphone lit reste la vue d'Atlantic.
+  s'effacent dès qu'une lecture les montre, au bout de 90 s, si une commande
+  suivante reste sans confirmation, ou quand une absence est envoyée (le hub arrête
+  ou relance les unités). Ce que le téléphone lit reste la vue d'Atlantic.
 - **Temps d'une commande** : chaque commande laisse une ligne dans le journal du
   Worker (Cloudflare, onglet *Logs* du Worker `cocon`), par exemple
   `confirmed 1366 ms · état en mémoire · 1 écriture (envoi 122 ms) · attente

@@ -43,7 +43,7 @@ let setupCache = null; // { at, account, setup }
 /*
  * Valeurs confirmées par Atlantic qu'il ne montre pas encore dans sa vue du
  * logement. Elles servent à préparer les commandes suivantes, et s'effacent dès
- * qu'une lecture les montre, ou au bout de 90 s.
+ * qu'une lecture les montre, au bout de 90 s, ou quand une absence est envoyée.
  */
 const confirmedWrites = new Map(); // "deviceId:capabilityId" → { value, until }
 
@@ -241,7 +241,9 @@ export async function runAbsence(client, env, request, { now, sleep }) {
     const { executionId } = await client.writeCapability(hub.deviceId, ABSENCE_CAP.window, windowValue(window));
     outcome = executionId ? await waitForExecution(newRun(client, { now, sleep }), executionId) : "pending";
   } finally {
+    // Le hub arrête ou relance les unités : ni l'état lu ni les valeurs retenues ne tiennent plus.
     setupCache = null;
+    confirmedWrites.clear();
   }
   return { status: outcome === "confirmed" ? "confirmed" : "pending", elapsedMs: now() - started };
 }
