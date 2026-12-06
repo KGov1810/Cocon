@@ -113,7 +113,7 @@ bouton marche/arrêt clignote doucement. Seule la consigne suit le doigt tout de
 
 **Sous le chiffre**, une ligne suit la dernière commande : « En attente de la réponse
 d'Atlantic… », puis « Confirmé par Atlantic en 2,1 s », un message d'attente ou la
-raison d'un refus. Si Atlantic n'a pas confirmé au bout de 9 s environ, l'écran
+raison d'un refus. Si Atlantic n'a pas confirmé au bout d'une dizaine de secondes, l'écran
 change dès que la lecture suivante montre le nouvel état.
 L'écran se met à jour toutes les 20 s quand l'appli est ouverte, et dès qu'on y
 revient.

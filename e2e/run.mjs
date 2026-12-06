@@ -294,7 +294,7 @@ async function silentAtlantic(browser) {
     await step("sans confirmation, l'écran garde son état", async () => {
       assert.equal(await page.getAttribute("#app", "data-mode"), "off");
       await page.click("#power");
-      // Le relais suit l'exécution environ 9 s, puis répond « pas encore confirmé ».
+      // Le relais suit l'exécution une dizaine de secondes, puis répond « pas encore confirmé ».
       await page.locator("#send-line", { hasText: "pas encore confirmé" }).waitFor({ timeout: 20_000 });
       assert.equal(await page.getAttribute("#app", "data-mode"), "off");
       assert.equal(await page.getAttribute("#power", "aria-busy"), "false");

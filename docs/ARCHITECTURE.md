@@ -68,10 +68,12 @@ n'est nécessaire.
 ```
 Téléphone                    Relais                               Atlantic
    │ POST /api/rooms/1001        │                                     │
-   │ { setting, value } ───────▶ │ lit l'état (cache ≤ 60 s)           │
+   │ { setting, value } ───────▶ │ lit l'état (mémoire ≤ 60 s, sinon ≈ 2 s chez Atlantic)
    │                             │ planCommand : valide, traduit       │
    │                             │ POST executions/writecapability ──▶ │ → n° d'exécution
-   │                             │ GET executions/<n> (≈ 9 s max) ───▶ │ 1 attente, 2 en cours, 3 terminé
+   │                             │ GET executions/<n> ─────────────▶ │ 1 attente, 2 en cours, 3 terminé
+   │                             │ (toutes les 0,5 s, puis plus espacé : 10 lectures, ≈ 10 s max)
+   │                             │ confirmé : retient les valeurs écrites (90 s max)
    │ ◀── 200 confirmé / 202 en attente / 4xx-5xx refus                 │
    │ confirmé : affiche la nouvelle valeur jusqu'à ce qu'Atlantic la renvoie (90 s max)
    │ en attente : rien ne change avant que la lecture suivante la montre
@@ -92,8 +94,20 @@ Téléphone                    Relais                               Atlantic
   l'inverse, demande un second appui de confirmation.
 - **État** : relu toutes les 20 s quand l'appli est au premier plan, 1,5 s après une
   confirmation et 8 s après une commande restée en attente. Cela représente environ
-  3 lectures par minute et par téléphone, plus 2 à 7 requêtes par commande. Le
-  quota Atlantic est de 30 requêtes par minute, partagé avec l'appli officielle.
+  3 lectures par minute et par téléphone, plus, par commande, une écriture par
+  réglage, en général 3 ou 4 vérifications (10 au plus) et parfois une lecture de
+  l'état. Le quota Atlantic est de 30 requêtes par minute, partagé avec l'appli
+  officielle.
+- **Mémoire du relais** : l'état lu reste valable 60 s pour préparer une commande
+  (sans relecture de ≈ 2 s). Les valeurs qu'Atlantic vient de confirmer y sont
+  ajoutées, car sa vue du logement met quelques secondes à les montrer : elles
+  s'effacent dès qu'une lecture les montre, au bout de 90 s, ou si une commande
+  suivante reste sans confirmation. Ce que le téléphone lit reste la vue d'Atlantic.
+- **Temps d'une commande** : chaque commande laisse une ligne dans le journal du
+  Worker (Cloudflare, onglet *Logs* du Worker `cocon`), par exemple
+  `confirmed 1366 ms · état en mémoire · 1 écriture (envoi 122 ms) · attente
+  d'Atlantic 1244 ms · 2 vérifications`. L'« attente d'Atlantic » est sa part :
+  le relais ne peut pas la réduire.
 
 ## Programme hebdomadaire
 
@@ -189,7 +203,7 @@ hub refuse cette copie, l'absence reste enregistrée sur le logement : la répon
 | Valeur ou réglage refusé par le relais | 422 `INVALID_VALUE`, `INVALID_STATE`, `UNKNOWN_SETTING`, `UNAVAILABLE` | Message explicite, rien n'est envoyé |
 | Écriture rejetée par Atlantic | 502 `COMMAND_REFUSED` | « Atlantic a refusé la commande » |
 | L'unité n'applique pas la commande | 502 `COMMAND_FAILED` | « L'unité n'a pas pu appliquer la commande » |
-| Pas de confirmation dans les 9 s | 202 `pending` | « Envoyé, Atlantic n'a pas encore confirmé » |
+| Pas de confirmation dans les ≈ 10 s | 202 `pending` | « Envoyé, Atlantic n'a pas encore confirmé » |
 
 ## Phases
 

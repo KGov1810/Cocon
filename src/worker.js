@@ -11,7 +11,7 @@
 
 import { AtlanticError, createAtlanticClient } from "./atlantic.js";
 import { clearedSessionCookie, identify, matchKey, sessionCookie } from "./auth.js";
-import { readState, runAbsence, runCommand } from "./commands.js";
+import { describeTrace, readState, runAbsence, runCommand } from "./commands.js";
 import { buildDiagnostic } from "./diagnostic.js";
 import { CommandError } from "./errors.js";
 
@@ -151,13 +151,13 @@ export async function handleApi(request, env, deps = {}) {
       if (typeof body?.setting !== "string") {
         return apiError(400, "BAD_REQUEST", "Commande invalide.");
       }
-      const result = await runCommand(
+      const { trace, ...result } = await runCommand(
         client,
         env,
         { roomId: Number(roomMatch[1]), setting: body.setting, value: body.value },
         { now, sleep },
       );
-      console.log("Commande", who.name, roomMatch[1], body.setting, result.status, `${result.elapsedMs} ms`);
+      console.log("Commande", who.name, roomMatch[1], body.setting, result.status, `${result.elapsedMs} ms ·`, describeTrace(trace));
       return json(result, result.status === "confirmed" ? 200 : 202);
     }
 

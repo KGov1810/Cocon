@@ -298,13 +298,123 @@ describe("commandes", () => {
     assert.equal(setupReads, 1);
   });
 
-  it("relit le logement après une commande, l'état ayant changé", async () => {
+  it("garde en mémoire les valeurs confirmées : pas de relecture avant la commande suivante", async () => {
     let setupReads = 0;
-    const { fetchImpl } = fakeAtlantic({ onSetup: () => (setupReads += 1) });
+    const { fetchImpl, writes } = fakeAtlantic({ onSetup: () => (setupReads += 1) });
+    const time = fakeTime();
+    await handleApi(command(1001, { setting: "fan", value: "quiet" }), ENV, { fetchImpl, ...time });
+    await handleApi(command(1001, { setting: "fan", value: "high" }), ENV, { fetchImpl, ...time });
+    assert.equal(setupReads, 1);
+    // La seconde commande sait que Silence est actif (valeur confirmée) : elle le coupe d'abord.
+    assert.deepEqual(
+      writes.map((w) => [w.capabilityId, w.value]),
+      [
+        [100802, "1"],
+        [100802, "0"],
+        [100801, "3"],
+      ],
+    );
+  });
+
+  it("une lecture d'Atlantic en retard n'efface pas une valeur confirmée", async () => {
+    // Le faux Atlantic ne montre jamais les écritures : comme le vrai pendant quelques secondes.
+    const { fetchImpl, writes } = fakeAtlantic();
+    const time = fakeTime();
+    await handleApi(command(1003, { setting: "mode", value: "heat" }), ENV, { fetchImpl, ...time });
+    await handleApi(getState(), ENV, { fetchImpl, ...time }); // le Salon y est encore à l'arrêt
+    const res = await handleApi(command(1003, { setting: "setpoint", value: 26 }), ENV, { fetchImpl, ...time });
+    assert.equal(res.status, 200);
+    assert.deepEqual(writes.at(-1), { capabilityId: 40, deviceId: 1003, value: "26" });
+  });
+
+  it("oublie une valeur confirmée qu'Atlantic ne montre toujours pas après 90 s", async () => {
+    const { fetchImpl, writes } = fakeAtlantic();
+    const time = fakeTime();
+    await handleApi(command(1003, { setting: "mode", value: "heat" }), ENV, { fetchImpl, ...time });
+    await time.sleep(91_000);
+    const res = await handleApi(command(1003, { setting: "setpoint", value: 26 }), ENV, { fetchImpl, ...time });
+    assert.equal((await res.json()).error.code, "INVALID_STATE");
+    assert.equal(writes.length, 1);
+  });
+
+  it("oublie une valeur confirmée dès qu'Atlantic la montre (puis suit Atlantic)", async () => {
+    const setup = makeSetup();
+    const { fetchImpl } = fakeAtlantic({ setup });
+    const salonMode = setup.devices.find((d) => d.deviceId === 1003).capabilities.find((c) => c.capabilityId === 7);
+    const time = fakeTime();
+    await handleApi(command(1003, { setting: "mode", value: "heat" }), ENV, { fetchImpl, ...time });
+    salonMode.value = "4"; // Atlantic montre enfin le chauffage…
+    await handleApi(getState(), ENV, { fetchImpl, ...time });
+    salonMode.value = "0"; // … puis la télécommande arrête l'unité.
+    await handleApi(getState(), ENV, { fetchImpl, ...time });
+    const res = await handleApi(command(1003, { setting: "setpoint", value: 26 }), ENV, { fetchImpl, ...time });
+    assert.equal((await res.json()).error.code, "INVALID_STATE");
+  });
+
+  it("une commande sans confirmation annule la valeur retenue juste avant", async () => {
+    const time = fakeTime();
+    const confirming = fakeAtlantic();
+    await handleApi(command(1003, { setting: "mode", value: "heat" }), ENV, { fetchImpl: confirming.fetchImpl, ...time });
+    const silent = fakeAtlantic({ executionStates: [1] });
+    await handleApi(command(1003, { setting: "mode", value: "cool" }), ENV, { fetchImpl: silent.fetchImpl, ...time });
+    // Mode incertain : le relais suit de nouveau Atlantic (Salon à l'arrêt), pas le chauffage d'avant.
+    const res = await handleApi(command(1003, { setting: "setpoint", value: 26 }), ENV, {
+      fetchImpl: confirming.fetchImpl,
+      ...time,
+    });
+    assert.equal((await res.json()).error.code, "INVALID_STATE");
+  });
+
+  it("relit le logement après une commande non confirmée", async () => {
+    let setupReads = 0;
+    const { fetchImpl } = fakeAtlantic({ onSetup: () => (setupReads += 1), executionStates: [1] });
     const time = fakeTime();
     await handleApi(command(1001, { setting: "fan", value: "low" }), ENV, { fetchImpl, ...time });
     await handleApi(command(1001, { setting: "fan", value: "high" }), ENV, { fetchImpl, ...time });
     assert.equal(setupReads, 2);
+  });
+
+  it("vérifie souvent au début : une exécution finie en 1,6 s est vue avant 2,1 s", async () => {
+    const time = fakeTime();
+    const { fetchImpl } = fakeAtlantic({ clock: time.now, executionDelayMs: 1600 });
+    const res = await handleApi(command(1001, { setting: "fan", value: "high" }), ENV, { fetchImpl, ...time });
+    const body = await res.json();
+    assert.equal(body.status, "confirmed");
+    assert.ok(body.elapsedMs <= 2100, `${body.elapsedMs} ms`);
+  });
+
+  it("attend environ 9 s au plus, avec au plus 10 vérifications par écriture", async () => {
+    const { fetchImpl, calls } = fakeAtlantic({ executionStates: [1] });
+    const res = await handleApi(command(1001, { setting: "fan", value: "high" }), ENV, {
+      fetchImpl,
+      ...fakeTime(),
+    });
+    const body = await res.json();
+    assert.equal(body.status, "pending");
+    assert.ok(body.elapsedMs >= 8500 && body.elapsedMs <= 9500, `${body.elapsedMs} ms`);
+    assert.ok(executionPolls(calls) <= 10, `${executionPolls(calls)} vérifications`);
+  });
+
+  it("note dans le journal où passe le temps d'une commande", async (t) => {
+    const log = t.mock.method(console, "log", () => {});
+    const { fetchImpl } = fakeAtlantic({ executionStates: [1, 3] });
+    const time = fakeTime();
+    await handleApi(getState(), ENV, { fetchImpl, ...time });
+    const res = await handleApi(command(1001, { setting: "fan", value: "low" }), ENV, { fetchImpl, ...time });
+    assert.equal(res.status, 200);
+    assert.equal("trace" in (await res.json()), false, "le détail reste dans le journal");
+    const line = log.mock.calls.map((c) => c.arguments.join(" ")).find((l) => l.startsWith("Commande"));
+    assert.match(line, /état en mémoire/);
+    assert.match(line, /1 écriture/);
+    assert.match(line, /2 vérifications/);
+    log.mock.restore();
+
+    const log2 = t.mock.method(console, "log", () => {});
+    await handleApi(command(1001, { setting: "fan", value: "high" }), ENV, { fetchImpl, ...fakeTime() });
+    resetSetupCache();
+    await handleApi(command(1001, { setting: "fan", value: "medium" }), ENV, { fetchImpl, ...fakeTime() });
+    const last = log2.mock.calls.map((c) => c.arguments.join(" ")).filter((l) => l.startsWith("Commande")).at(-1);
+    assert.match(last, /état relu chez Atlantic en \d+ ms/);
   });
 
   it("n'accepte qu'un identifiant d'exécution numérique (pas de chemin injecté)", async () => {
