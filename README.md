@@ -129,7 +129,8 @@ ou refroidir plus vite, et réactivez-le pour économiser.
 **Programme hebdomadaire** (bandeau sous les onglets) :
 - **Suivre le programme** : l'unité applique d'elle-même les changements prévus, même
   téléphone éteint. Le bandeau indique le prochain, par exemple
-  « Programme : 19° à 22:00 ».
+  « Programme : 19° à 22:00 ». Le programme règle la température, il n'allume pas la
+  pièce : si elle est à l'arrêt, le panneau le dit et propose de l'allumer.
 - **Modifier le programme** : choisissez le programme *Chauffage* ou *Froid* et le jour,
   puis ajoutez ou modifiez les changements (heure au quart d'heure, température en
   degrés entiers, ou **Arrêt**). *Appliquer à* recopie le jour sur « Lun–ven »,

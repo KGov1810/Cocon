@@ -28,7 +28,7 @@ const MODE_ORDER = ["heat", "cool", "auto", "dry", "fan", "off"];
  * @param {() => void} ctx.onClose
  * @returns {{ head: HTMLElement, body: (HTMLElement|null)[] }}
  */
-export function settingsView(room, kind, { rooms, busy, status, pendingMode, send, chooseMode, onEdit, onClose }) {
+export function settingsView(room, kind, { rooms, busy, status, pendingMode, send, chooseMode, programMode, onPowerOn, onEdit, onClose }) {
   // Un choix part et ferme le panneau ; toucher le choix actuel ferme seulement.
   const pick = (setting, value) => () => {
     if (room[setting] !== value) send(setting, value, { [setting]: value });
@@ -114,7 +114,7 @@ export function settingsView(room, kind, { rooms, busy, status, pendingMode, sen
   }
 
   if (kind === "program" && room.program) {
-    body = [programGroup(room, { busy, onToggle: (follow) => send("program", follow), onEdit })];
+    body = [programGroup(room, { mode: programMode, busy, onToggle: (follow) => send("program", follow), onPowerOn, onEdit })];
   }
 
   return { head: sheetHead("sheet-title", `${TITLE[kind]} · ${room.name}`, onClose), body: [status, ...body] };

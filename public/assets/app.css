@@ -919,10 +919,15 @@ dialog.sheet::backdrop {
 
 /* --- Programme --- */
 
+.program__power,
 .program__edit,
 .program__add {
   width: 100%;
   margin-top: 10px;
+}
+
+.program__power {
+  margin-bottom: 14px;
 }
 
 .program__add svg {

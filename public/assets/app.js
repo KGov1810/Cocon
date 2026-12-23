@@ -13,7 +13,7 @@
  */
 
 import { api, el } from "./api.js";
-import { MODE_LABEL, applyOptimistic, canAdjust, conflictWith, describeOutcome, describeRequest, powerOnMode, shownStatus } from "./logic.js";
+import { MODE_LABEL, applyOptimistic, canAdjust, conflictWith, describeOutcome, describeRequest, powerOnMode, programPowerMode, shownStatus } from "./logic.js";
 import { createSignin, signOut } from "./session.js";
 import { enableSheetDismiss, icon, sheetGrab, sheetStatus } from "./ui.js";
 import { editorView, openEditor, reloadEditor } from "./program-editor.js";
@@ -231,13 +231,18 @@ function chooseMode(id, mode) {
 }
 
 const onModeFor = (room) => powerOnMode(room, rememberedMode(room.id), new Date().getMonth());
+const programModeFor = (room) =>
+  room.mode === "off" ? programPowerMode(room, rememberedMode(room.id), new Date().getMonth()) : room.mode;
 
 function togglePower(id) {
   const room = roomById(id);
   if (!room) return;
   if (room.mode !== "off") return send(room, "mode", "off", { mode: "off" });
   const mode = onModeFor(room);
-  if (!mode) return;
+  if (mode) powerOn(id, mode);
+}
+
+function powerOn(id, mode) {
   // En conflit, la confirmation se fait dans le panneau Mode.
   if (conflictWith(state.view, id, mode)) openSheet(id, "mode");
   chooseMode(id, mode);
@@ -338,8 +343,10 @@ function renderSheet() {
           pendingMode: state.confirmMode?.id === id ? state.confirmMode.mode : null,
           send: (setting, value, patch) => send(room, setting, value, patch),
           chooseMode: (mode) => chooseMode(id, mode),
+          programMode: programModeFor(room),
+          onPowerOn: (mode) => powerOn(id, mode),
           onEdit: () => {
-            state.editor = openEditor(room);
+            state.editor = openEditor(room, programModeFor(room));
             renderSheet();
           },
           onClose: () => sheet.close(),

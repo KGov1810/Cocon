@@ -19,6 +19,7 @@ import {
   isRunning,
   optionsSummary,
   powerOnMode,
+  programPowerMode,
   rubberBand,
   setpointFromDrag,
   shownStatus,
@@ -88,6 +89,20 @@ describe("rallumage", () => {
   it("ignore un mode mémorisé que l'unité ne propose pas", () => {
     assert.equal(powerOnMode(room({ mode: "off", modes: ["off", "heat"] }), "cool", 6), "heat");
     assert.equal(powerOnMode(room({ mode: "off" }), "off", 9), "heat");
+  });
+});
+
+describe("rallumage pour suivre un programme", () => {
+  it("reprend le dernier mode s'il suit un programme", () => {
+    assert.equal(programPowerMode(room({ mode: "off" }), "heat", 6), "heat");
+    assert.equal(programPowerMode(room({ mode: "off" }), "cool", 0), "cool");
+    assert.equal(programPowerMode(room({ mode: "off" }), "dry", 0), "dry");
+  });
+
+  it("choisit selon la saison si le dernier mode ne suit aucun programme", () => {
+    assert.equal(programPowerMode(room({ mode: "off" }), "fan", 11), "heat");
+    assert.equal(programPowerMode(room({ mode: "off" }), "auto", 6), "cool");
+    assert.equal(programPowerMode(room({ mode: "off" }), null, 11), "heat");
   });
 });
 

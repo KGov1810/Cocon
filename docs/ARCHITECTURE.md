@@ -120,7 +120,9 @@ cela reste à confirmer sur l'unité (voir l'essai guidé du README). Les règle
 viennent de l'unité : pas de 15 min (295), au moins 60 min entre deux changements
 (296), au plus 8 changements par jour (306) et au moins 1 par semaine (348).
 
-- **Activation** : capacité 184 (0 manuel, 1 programme).
+- **Activation** : capacité 184 (0 manuel, 1 programme). Elle ne change pas le mode
+  (capacité 7) : une pièce à l'arrêt le reste. Le panneau propose alors de l'allumer
+  dans un mode qui suit un programme (chaud, froid ou déshumidification).
 - **Affichage après confirmation** : la réponse à `program` et `schedule` contient le
   programme à jour. Le téléphone l'affiche jusqu'à ce qu'Atlantic le montre (90 s max).
 - **Dérogation** : quand on change la consigne pendant un programme actif, le relais

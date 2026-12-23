@@ -286,11 +286,13 @@ async function programPanel(browser) {
   const page = await openPage(browser);
   const status = "#sheet .sheet__status";
   const follow = page.locator("#sheet [role=switch]");
+  const powerOn = page.locator("#sheet button", { hasText: /^Allumer en/ });
   const openRibbon = async () => {
     await page.click("#ribbon");
     await page.waitForSelector("dialog#sheet[open]");
   };
   const closeSheet = () => page.locator("#sheet button", { hasText: "Fermer" }).click();
+  const rememberSalonMode = (mode) => page.evaluate((m) => localStorage.setItem("cocon.lastMode.1003", m), mode);
   try {
     await signIn(page, server.url);
 
@@ -300,6 +302,7 @@ async function programPanel(browser) {
       await waitConfirmed(page, status);
       assert.equal(await follow.getAttribute("aria-checked"), "true");
       assert.match(await page.textContent("#ribbon-text"), /^Programme : /);
+      assert.equal(await powerOn.count(), 0, "pièce déjà allumée");
       await page.waitForTimeout(2500);
       assert.equal(await follow.getAttribute("aria-checked"), "true", "une lecture en retard ne revient pas en arrière");
     });
@@ -314,6 +317,40 @@ async function programPanel(browser) {
       await page.locator("#sheet button", { hasText: "Modifier le programme" }).click();
       assert.equal(await page.locator("#sheet .slot").count(), before + 1);
       await page.locator("#sheet .sheet__head .icon-button").click();
+      await closeSheet();
+    });
+
+    await step("programme suivi, pièce à l'arrêt : le panneau prévient et permet d'allumer", async () => {
+      await page.locator("#tabs .tab").nth(1).click();
+      await page.waitForTimeout(400);
+      assert.equal(await page.getAttribute("#app", "data-mode"), "off");
+      await rememberSalonMode("heat");
+      await openRibbon();
+      assert.equal(await page.locator("#sheet .warning").count(), 0, "programme pas encore suivi");
+      await follow.click();
+      await waitConfirmed(page, status);
+      assert.match(await text(page, "#sheet .warning"), /^La pièce est à l'arrêt/);
+      assert.equal(await page.textContent("#ribbon-text"), "Programme actif, pièce à l'arrêt");
+      assert.equal(await powerOn.innerText(), "Allumer en chauffage");
+      await powerOn.click();
+      await page.locator(status, { hasText: "Allumage en chauffage demandé" }).waitFor(CONFIRMED);
+      await waitConfirmed(page, status);
+      assert.equal(await page.getAttribute("#app", "data-mode"), "heat");
+      assert.equal(await page.locator("#sheet .warning").count(), 0);
+      assert.equal(await powerOn.count(), 0);
+      await closeSheet();
+    });
+
+    await step("allumer depuis le programme : l'alerte chaud contre froid reste en place", async () => {
+      await page.click("#power");
+      await waitConfirmed(page);
+      await rememberSalonMode("cool");
+      await openRibbon();
+      assert.equal(await powerOn.innerText(), "Allumer en froid");
+      await powerOn.click();
+      assert.match(await text(page, "#sheet-title"), /^Mode/);
+      assert.match(await text(page, "#sheet .warning"), /Touchez à nouveau « Froid »/);
+      assert.equal(await page.getAttribute("#app", "data-mode"), "off");
       await closeSheet();
     });
 

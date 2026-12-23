@@ -9,7 +9,7 @@
  */
 
 import { el } from "./api.js";
-import { daysFor, describeNext, formatClock, formatTemperature, validateDraft } from "./logic.js";
+import { MODE_LABEL, daysFor, describeNext, formatClock, formatTemperature, validateDraft } from "./logic.js";
 import { chip, icon, option } from "./ui.js";
 
 const DAY_SHORT = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
@@ -27,10 +27,9 @@ function todayIndex(date = new Date()) {
   return (date.getDay() + 6) % 7;
 }
 
-/** Programme suivi dans le mode actuel de la pièce. */
-function kindFor(room) {
-  if (room.mode === "cool" || room.mode === "dry") return room.program?.cool ? "cool" : "heat";
-  return room.program?.heat ? "heat" : "cool";
+function kindFor(program, mode) {
+  if (mode === "cool" || mode === "dry") return program.cool ? "cool" : "heat";
+  return program.heat ? "heat" : "cool";
 }
 
 /** Ligne du panneau : prochain changement, ou dérogation en cours ; null si inactif. */
@@ -41,7 +40,8 @@ export function programLine(room) {
   if (program.override.active) {
     return next ? `Consigne modifiée à la main, le programme reprend : ${next}` : "Consigne modifiée à la main";
   }
-  return next ? `Programme : ${next}` : "Programme actif";
+  if (next) return `Programme : ${next}`;
+  return room.mode === "off" ? "Programme actif, pièce à l'arrêt" : "Programme actif";
 }
 
 function daySummary(slots) {
@@ -50,9 +50,10 @@ function daySummary(slots) {
 }
 
 /** Contenu du panneau Programme : suivre ou non, résumé du jour, accès à l'éditeur. */
-export function programGroup(room, { busy, onToggle, onEdit }) {
+export function programGroup(room, { mode, busy, onToggle, onPowerOn, onEdit }) {
   const program = room.program;
-  const kind = kindFor(room);
+  const kind = kindFor(program, mode);
+  const idle = program.active && room.mode === "off";
   return el("section", { class: "group" }, [
     option(
       "Suivre le programme",
@@ -61,6 +62,14 @@ export function programGroup(room, { busy, onToggle, onEdit }) {
       busy,
       () => onToggle(!program.active),
     ),
+    idle ? el("p", { class: "warning" }, "La pièce est à l'arrêt : suivre le programme ne l'allume pas.") : null,
+    idle && mode
+      ? el(
+          "button",
+          { class: "button button--primary program__power", type: "button", disabled: busy, onclick: () => onPowerOn(mode) },
+          `Allumer en ${MODE_LABEL[mode].toLowerCase()}`,
+        )
+      : null,
     el(
       "p",
       { class: "group__help" },
@@ -70,9 +79,8 @@ export function programGroup(room, { busy, onToggle, onEdit }) {
   ]);
 }
 
-/** Nouvel éditeur pour une pièce, positionné sur aujourd'hui et le mode en cours. */
-export function openEditor(room) {
-  const kind = kindFor(room);
+export function openEditor(room, mode) {
+  const kind = kindFor(room.program, mode);
   const day = todayIndex();
   return { roomId: room.id, kind, day, slots: structuredClone(room.program[kind][day]), applyTo: "day", dirty: false };
 }

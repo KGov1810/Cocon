@@ -75,6 +75,12 @@ export function powerOnMode(room, remembered, month) {
   return season.find(usable) ?? room.modes.find(usable) ?? null;
 }
 
+const PROGRAM_MODES = new Set(["heat", "cool", "dry"]);
+
+export function programPowerMode(room, remembered, month) {
+  return powerOnMode(room, PROGRAM_MODES.has(remembered) ? remembered : null, month);
+}
+
 const sameProgram = (shown, wanted) =>
   ["active", "heat", "cool"].every((key) => JSON.stringify(shown?.[key]) === JSON.stringify(wanted[key]));
 
