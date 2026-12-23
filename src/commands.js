@@ -30,6 +30,8 @@ const EXECUTION_POLL_DELAYS_MS = [500, 500, 500, 500, 500, 700, 1000, 1300, 1500
 /** Durée pendant laquelle une valeur confirmée prime sur une lecture d'Atlantic qui ne la montre pas. */
 const CONFIRMED_MS = 90_000;
 
+const PROGRAM_SETTINGS = new Set(["program", "schedule"]);
+
 const EXECUTION_WAITING = 1;
 const EXECUTION_RUNNING = 2;
 const EXECUTION_DONE = 3;
@@ -178,7 +180,7 @@ async function runAsBatch(run, roomId, writes) {
 
 /**
  * Valide puis exécute une commande sur une pièce.
- * @returns {Promise<{ status: "confirmed" | "pending", elapsedMs: number, trace: object }>}
+ * @returns {Promise<{ status: "confirmed" | "pending", elapsedMs: number, trace: object, program?: object }>}
  *   trace : où le temps est passé (pour le journal, pas pour le téléphone)
  * @throws {CommandError} demande invalide, pièce inconnue, ou refus d'Atlantic
  */
@@ -188,7 +190,8 @@ export async function runCommand(client, env, { roomId, setting, value }, { now,
   const fromMemory = inMemory(env, now, SETUP_MAX_AGE_MS);
   const setup = withConfirmedWrites(await loadSetup(client, env, now, SETUP_MAX_AGE_MS), now);
   run.trace.state = fromMemory ? "memory" : now() - started;
-  const room = readRooms(setup, now()).find((r) => r.id === roomId);
+  const readRoom = (source) => readRooms(source, now()).find((r) => r.id === roomId);
+  const room = readRoom(setup);
   if (!room) throw new CommandError("ROOM_NOT_FOUND", "Pièce introuvable.");
 
   const writes = planCommand(room, setting, value);
@@ -205,7 +208,11 @@ export async function runCommand(client, env, { roomId, setting, value }, { now,
   if (outcomes.includes("failed")) {
     throw new CommandError("COMMAND_FAILED", "L'unité n'a pas pu appliquer la commande.");
   }
-  return { status: outcomes.includes("pending") ? "pending" : "confirmed", elapsedMs: now() - started, trace: run.trace };
+  const result = { status: outcomes.includes("pending") ? "pending" : "confirmed", elapsedMs: now() - started, trace: run.trace };
+  if (result.status === "confirmed" && PROGRAM_SETTINGS.has(setting)) {
+    result.program = readRoom(withConfirmedWrites(setup, now)).program;
+  }
+  return result;
 }
 
 /** Ligne de journal : où le temps d'une commande est passé. */

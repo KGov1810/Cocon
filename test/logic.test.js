@@ -113,6 +113,25 @@ describe("valeurs affichées avant confirmation", () => {
     assert.equal(result.optimistic.has(1), false);
   });
 
+  it("affiche le programme confirmé tant qu'Atlantic montre encore l'ancien", () => {
+    const slots = (setpoint) => [[{ minutes: 360, setpoint, off: false }]];
+    const program = (overrides) => ({ active: false, heat: slots(20), cool: null, next: null, ...overrides });
+    const confirmed = program({ active: true, heat: slots(23), next: { inMinutes: 30 } });
+    const optimistic = new Map([[1, { program: { value: confirmed, until: 10_000 } }]]);
+
+    const late = applyOptimistic([room({ program: program() })], optimistic, 5_000);
+    assert.deepEqual(late.rooms[0].program, confirmed);
+    assert.ok(late.optimistic.get(1).program);
+
+    const partly = applyOptimistic([room({ program: program({ active: true }) })], optimistic, 5_000);
+    assert.deepEqual(partly.rooms[0].program.heat, slots(23));
+
+    const shown = program({ active: true, heat: slots(23), next: { inMinutes: 29 } });
+    const current = applyOptimistic([room({ program: shown })], optimistic, 5_000);
+    assert.equal(current.rooms[0].program.next.inMinutes, 29);
+    assert.equal(current.optimistic.has(1), false);
+  });
+
   it("ne modifie pas les objets reçus", () => {
     const original = room({ setpoint: 21 });
     applyOptimistic([original], new Map([[1, { setpoint: { value: 23, until: 10_000 } }]]), 0);

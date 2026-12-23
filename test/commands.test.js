@@ -193,6 +193,35 @@ describe("commandes", () => {
     assert.equal((await res.json()).status, "pending");
   });
 
+  it("renvoie le programme à jour avec la confirmation, sans attendre qu'Atlantic le montre", async () => {
+    const { fetchImpl } = fakeAtlantic();
+    const time = fakeTime();
+    const post = async (body) => (await handleApi(command(1001, body), ENV, { fetchImpl, ...time })).json();
+
+    const followed = await post({ setting: "program", value: true });
+    assert.equal(followed.program.active, true);
+    assert.ok(followed.program.next, "prochain changement calculé");
+
+    const slots = [{ minutes: 480, setpoint: 22, off: false }];
+    const saved = await post({ setting: "schedule", value: { kind: "heat", days: [2], slots } });
+    assert.deepEqual(saved.program.heat[2], slots);
+    assert.equal(saved.program.active, true, "le suivi confirmé juste avant est conservé");
+    assert.equal(saved.program.heat[3].length, 2, "les autres jours ne changent pas");
+  });
+
+  it("ne renvoie pas de programme sans confirmation, ni pour un autre réglage", async () => {
+    const silent = fakeAtlantic({ executionStates: [1] });
+    const pending = await handleApi(command(1001, { setting: "program", value: true }), ENV, {
+      fetchImpl: silent.fetchImpl,
+      ...fakeTime(),
+    });
+    assert.equal("program" in (await pending.json()), false);
+    resetSetupCache();
+    const { fetchImpl } = fakeAtlantic();
+    const fan = await handleApi(command(1001, { setting: "fan", value: "low" }), ENV, { fetchImpl, ...fakeTime() });
+    assert.equal("program" in (await fan.json()), false);
+  });
+
   it("continue de suivre une exécution momentanément illisible", async () => {
     // Réponse sans état lisible, puis exécution terminée : ce n'est pas un échec.
     const { fetchImpl } = fakeAtlantic({ executionStates: [undefined, 3] });

@@ -75,6 +75,12 @@ export function powerOnMode(room, remembered, month) {
   return season.find(usable) ?? room.modes.find(usable) ?? null;
 }
 
+const sameProgram = (shown, wanted) =>
+  ["active", "heat", "cool"].every((key) => JSON.stringify(shown?.[key]) === JSON.stringify(wanted[key]));
+
+const isShown = (room, field, wanted) =>
+  field === "program" ? sameProgram(room.program, wanted) : room[field] === wanted;
+
 /**
  * Superpose les valeurs demandées mais pas encore visibles chez Atlantic.
  * Une valeur est oubliée dès qu'Atlantic la renvoie, ou passé son délai.
@@ -91,7 +97,7 @@ export function applyOptimistic(rooms, optimistic, now) {
     const copy = { ...room };
     const still = {};
     for (const [field, patch] of Object.entries(patches)) {
-      if (now > patch.until || room[field] === patch.value) continue;
+      if (now > patch.until || isShown(room, field, patch.value)) continue;
       copy[field] = patch.value;
       still[field] = patch;
     }

@@ -280,6 +280,50 @@ async function journey(browser, url) {
   await page.context().close();
 }
 
+async function programPanel(browser) {
+  console.log("Programme");
+  const server = await startServer();
+  const page = await openPage(browser);
+  const status = "#sheet .sheet__status";
+  const follow = page.locator("#sheet [role=switch]");
+  const openRibbon = async () => {
+    await page.click("#ribbon");
+    await page.waitForSelector("dialog#sheet[open]");
+  };
+  const closeSheet = () => page.locator("#sheet button", { hasText: "Fermer" }).click();
+  try {
+    await signIn(page, server.url);
+
+    await step("suivre le programme : l'interrupteur et le bandeau changent avec la confirmation", async () => {
+      await openRibbon();
+      await follow.click();
+      await waitConfirmed(page, status);
+      assert.equal(await follow.getAttribute("aria-checked"), "true");
+      assert.match(await page.textContent("#ribbon-text"), /^Programme : /);
+      await page.waitForTimeout(2500);
+      assert.equal(await follow.getAttribute("aria-checked"), "true", "une lecture en retard ne revient pas en arrière");
+    });
+
+    await step("enregistrer un créneau : l'éditeur montre aussitôt les nouveaux créneaux", async () => {
+      await page.locator("#sheet button", { hasText: "Modifier le programme" }).click();
+      const before = await page.locator("#sheet .slot").count();
+      await page.locator("#sheet button", { hasText: "Ajouter un changement" }).click();
+      await page.locator("#sheet button", { hasText: "Enregistrer" }).click();
+      await waitConfirmed(page, status);
+      await page.locator("#sheet .sheet__head .icon-button").click();
+      await page.locator("#sheet button", { hasText: "Modifier le programme" }).click();
+      assert.equal(await page.locator("#sheet .slot").count(), before + 1);
+      await page.locator("#sheet .sheet__head .icon-button").click();
+      await closeSheet();
+    });
+
+    await step("aucune erreur dans la console", async () => assert.deepEqual(page.errors, []));
+  } finally {
+    await page.context().close();
+    await server.close();
+  }
+}
+
 /* ---------- 2. Atlantic qui ne confirme pas ---------- */
 
 async function silentAtlantic(browser) {
@@ -390,6 +434,7 @@ const browser = await chromium.launch();
 let failed = false;
 try {
   await journey(browser, server.url);
+  await programPanel(browser);
   await silentAtlantic(browser);
   await layouts(browser, server.url);
   await accessibility(browser, server.url);

@@ -121,6 +121,8 @@ viennent de l'unité : pas de 15 min (295), au moins 60 min entre deux changemen
 (296), au plus 8 changements par jour (306) et au moins 1 par semaine (348).
 
 - **Activation** : capacité 184 (0 manuel, 1 programme).
+- **Affichage après confirmation** : la réponse à `program` et `schedule` contient le
+  programme à jour. Le téléphone l'affiche jusqu'à ce qu'Atlantic le montre (90 s max).
 - **Dérogation** : quand on change la consigne pendant un programme actif, le relais
   écrit d'abord la durée jusqu'au prochain changement (158, au plus 24 h), puis
   active la dérogation (157), puis écrit la consigne.

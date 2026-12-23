@@ -142,7 +142,7 @@ async function send(room, setting, value, patch) {
     const result = await api("POST", `/api/rooms/${room.id}`, { setting, value });
     const confirmed = result.status === "confirmed";
     // Confirmé : affiché sans attendre qu'Atlantic relise sa propre valeur (il met quelques secondes).
-    if (patch && confirmed) setOptimistic(room.id, patch);
+    if (confirmed) setOptimistic(room.id, { ...patch, ...(result.program && { program: result.program }) });
     // Mode de rallumage : seulement un mode confirmé (sinon, la lecture suivante le retiendra).
     if (setting === "mode" && confirmed) rememberMode(room.id, value);
     setStatus(room.id, confirmed ? "ok" : "pending", describeOutcome(result));
