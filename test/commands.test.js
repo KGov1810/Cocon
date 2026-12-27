@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { resetTokenCache } from "../src/atlantic.js";
 import { resetSetupCache } from "../src/commands.js";
 import { handleApi } from "../src/worker.js";
+import { idleAiring } from "./fixtures/airing.js";
 import { makeSetup } from "./fixtures/setup.js";
 
 const ORIGIN = "https://cocon.test";
@@ -15,6 +16,7 @@ const ENV = {
   COZYTOUCH_CLIENT_ID: "Y2xpZW50OnNlY3JldA==",
   ACCESS_KEYS: `Kevin:${KEY}`,
   ATLANTIC_API: "https://atlantic.test",
+  AIRING: idleAiring(),
 };
 
 /**

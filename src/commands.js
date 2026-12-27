@@ -101,6 +101,11 @@ export async function readState(client, env, now) {
   };
 }
 
+export async function readKnownState(client, env, now) {
+  const setup = withConfirmedWrites(await loadSetup(client, env, now, 0), now);
+  return { rooms: readRooms(setup, now()), absence: readAbsence(setup) };
+}
+
 /** Lit une exécution une fois : "confirmed", "pending" (pas encore finie, ou illisible) ou "failed". */
 async function checkExecution(run, executionId) {
   run.trace.checks += 1;

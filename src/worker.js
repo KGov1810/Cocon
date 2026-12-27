@@ -1,5 +1,5 @@
 /**
- * Point d'entrée du Worker Cloudflare « Cocon ».
+ * Routes du Worker Cloudflare « Cocon ».
  *
  * - /api/*  : l'API de l'application (accès réservé aux clés déclarées).
  * - le reste : les fichiers de l'application (dossier public/), servis
@@ -9,6 +9,7 @@
  * connaît que sa clé d'accès personnelle.
  */
 
+import { publicAiring, startAiring, stopAiring } from "./airing.js";
 import { AtlanticError, createAtlanticClient } from "./atlantic.js";
 import { clearedSessionCookie, identify, matchKey, sessionCookie } from "./auth.js";
 import { describeTrace, readState, runAbsence, runCommand } from "./commands.js";
@@ -25,7 +26,18 @@ const COMMAND_ERROR_STATUS = {
 /** /api/rooms/<identifiant numérique de la pièce> */
 const ROOM_ROUTE = /^\/api\/rooms\/(\d{1,12})$/;
 
-const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const airingTimer = (env) => env.AIRING.getByName("home");
+
+async function whenTimerAnswers(call) {
+  try {
+    return await call();
+  } catch (err) {
+    console.error("Aération : minuteur indisponible", err?.message);
+    return null;
+  }
+}
 
 /** Taille maximale d'un corps de requête accepté (la connexion n'a besoin que de la clé). */
 const MAX_BODY_BYTES = 1024;
@@ -143,10 +155,17 @@ export async function handleApi(request, env, deps = {}) {
     const sleep = deps.sleep ?? defaultSleep;
     const client = createAtlanticClient(env, deps); // aucun appel réseau avant la première requête
 
-    if (route === "GET /api/state") return json(await readState(client, env, now));
+    if (route === "GET /api/state") {
+      const [state, airing] = await Promise.all([
+        readState(client, env, now),
+        whenTimerAnswers(() => airingTimer(env).read()),
+      ]);
+      return json({ ...state, airing: publicAiring(airing) });
+    }
 
     const roomMatch = request.method === "POST" && url.pathname.match(ROOM_ROUTE);
     if (roomMatch) {
+      const roomId = Number(roomMatch[1]);
       const body = await readSmallJson(request);
       if (typeof body?.setting !== "string") {
         return apiError(400, "BAD_REQUEST", "Commande invalide.");
@@ -154,10 +173,12 @@ export async function handleApi(request, env, deps = {}) {
       const { trace, ...result } = await runCommand(
         client,
         env,
-        { roomId: Number(roomMatch[1]), setting: body.setting, value: body.value },
+        { roomId, setting: body.setting, value: body.value },
         { now, sleep },
       );
       console.log("Commande", who.name, roomMatch[1], body.setting, result.status, `${result.elapsedMs} ms ·`, describeTrace(trace));
+      if (body.setting === "mode") await whenTimerAnswers(() => airingTimer(env).release([roomId]));
+      if (body.setting === "program") await whenTimerAnswers(() => airingTimer(env).follow(roomId, body.value));
       return json(result, result.status === "confirmed" ? 200 : 202);
     }
 
@@ -166,9 +187,22 @@ export async function handleApi(request, env, deps = {}) {
       if (request.method === "POST") {
         window = await readSmallJson(request);
         if (!window || typeof window !== "object") return apiError(400, "BAD_REQUEST", "Absence invalide.");
+        if (await whenTimerAnswers(() => airingTimer(env).read())) {
+          throw new CommandError("INVALID_STATE", "Une aération est en cours : rallumez d'abord les pièces.");
+        }
       }
       const result = await runAbsence(client, env, window, { now, sleep });
       console.log("Absence", who.name, window ? "programmée" : "annulée", result.status, `${result.elapsedMs} ms`);
+      return json(result, result.status === "confirmed" ? 200 : 202);
+    }
+
+    if (route === "POST /api/airing" || route === "DELETE /api/airing") {
+      const starting = request.method === "POST";
+      const minutes = starting ? (await readSmallJson(request))?.minutes : null;
+      const result = starting
+        ? await startAiring(client, env, airingTimer(env), minutes, { now, sleep })
+        : await stopAiring(client, env, airingTimer(env), { now, sleep });
+      console.log("Aération", who.name, starting ? `${minutes} min` : "rallumage demandé", result.status, `${result.elapsedMs} ms`);
       return json(result, result.status === "confirmed" ? 200 : 202);
     }
 

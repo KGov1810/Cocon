@@ -4,7 +4,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cocon",
-  "main": "src/worker.js",
+  "main": "src/index.js",
   "compatibility_date": "2025-09-01",
 
   // Fichiers de l'application, servis directement par Cloudflare.
@@ -12,6 +12,13 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
+  },
+
+  "durable_objects": {
+    "bindings": [{ "name": "AIRING", "class_name": "Airing" }]
+  },
+  "exports": {
+    "Airing": { "type": "durable-object", "storage": "sqlite" }
   },
 
   "observability": { "enabled": true }

@@ -22,9 +22,11 @@ import { extname, join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { resetTokenCache } from "../src/atlantic.js";
+import { AiringTimer, restartRooms } from "../src/airing.js";
+import { createAtlanticClient, resetTokenCache } from "../src/atlantic.js";
 import { resetSetupCache } from "../src/commands.js";
-import { handleApi } from "../src/worker.js";
+import { defaultSleep as sleep, handleApi } from "../src/worker.js";
+import { airingBinding, memoryStorage } from "../test/fixtures/airing.js";
 import { makeSetup } from "../test/fixtures/setup.js";
 
 export const ACCESS_KEY = "cle-locale-de-test-tres-longue";
@@ -130,13 +132,22 @@ async function serveFile(pathname, headers) {
 
 /**
  * Démarre le serveur sur un port libre, avec un faux cloud neuf.
- * @param {{ silent?: boolean }} [options] silent : Atlantic ne confirme jamais
+ * @param {{ silent?: boolean, airingMs?: number }} [options] silent : Atlantic ne confirme jamais ; airingMs : durée réelle d'une aération
  * @returns {Promise<{ url: string, close: () => Promise<void> }>}
  */
-export async function startServer(options) {
+export async function startServer(options = {}) {
   resetTokenCache();
   resetSetupCache();
   const fetchImpl = fakeAtlantic(options);
+  let alarm = null;
+  const storage = memoryStorage((at) => {
+    clearTimeout(alarm);
+    if (at !== null) alarm = setTimeout(() => timer.alarm(), options.airingMs ?? at - Date.now());
+  });
+  const timer = new AiringTimer(storage, {
+    restart: (rooms) => restartRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now: Date.now, sleep }),
+  });
+  const env = { ...ENV, AIRING: airingBinding(timer) };
   const headers = await readHeaders();
 
   const server = http.createServer(async (req, res) => {
@@ -148,7 +159,7 @@ export async function startServer(options) {
       duplex: "half",
     });
     const response = url.pathname.startsWith("/api/")
-      ? await handleApi(request, ENV, { fetchImpl })
+      ? await handleApi(request, env, { fetchImpl })
       : await serveFile(url.pathname, headers);
     const out = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
@@ -160,6 +171,9 @@ export async function startServer(options) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://localhost:${server.address().port}`,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => {
+      clearTimeout(alarm);
+      return new Promise((resolve) => server.close(resolve));
+    },
   };
 }

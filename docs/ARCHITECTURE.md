@@ -15,12 +15,13 @@ iPhone (appli web Cocon)  →  Worker Cloudflare « cocon »  →  Cloud Atlanti
 | Modèle des pièces | Traduit la vue brute d'Atlantic en pièces (mode, consignes et bornes, température valide, ventilation, volets, options), et valide chaque commande avant de la traduire en écritures de capacités. | `src/rooms.js` |
 | Programme | Lit les programmes chaud et froid, calcule le prochain changement à l'heure du logement, valide un jour de programme et le traduit en écritures. Gère aussi la dérogation jusqu'au prochain changement. | `src/program.js` |
 | Absence | Lit l'état sur le hub ; valide une fenêtre ; prépare le PUT du logement. | `src/absence.js` |
+| Aération | Arrête les unités allumées et retient leur mode ; un minuteur Cloudflare (Durable Object) les rallume à l'heure dite. `src/index.js` est le point d'entrée du Worker : il relie ce minuteur aux routes. | `src/airing.js`, `src/index.js` |
 | Commandes | Lit l'état (avec un cache de 60 s pour les commandes), exécute les écritures et suit leur confirmation. Gère aussi l'absence. | `src/commands.js`, `src/errors.js` |
 | Tableau de bord : état et envois | État de l'écran, lecture toutes les 20 s, envoi des commandes (une à la fois par pièce), valeurs affichées dès la confirmation d'Atlantic (la consigne, elle, tout de suite), enchaînement des panneaux. | `public/index.html`, `public/assets/app.*` |
 | Tableau de bord : écran de la pièce | Une pièce à la fois, colorée selon son état : onglets, marche/arrêt, bandeau, consigne réglée au doigt, niveau et vague, lignes d'état, quatre tuiles, couleur de la barre d'état. | `public/assets/room-view.js` |
 | Tableau de bord : panneaux de réglages | Contenu des panneaux Mode, Vitesse, Volets, Options et Programme. | `public/assets/settings-view.js` |
 | Logique d'affichage et éléments partagés | Calculs sans DOM, testés (`test/logic.test.js`) ; icônes, choix, interrupteurs, poignée, en-tête, ligne d'état et fermeture des panneaux. | `public/assets/logic.js`, `public/assets/ui.js` |
-| Programme et absence (interface) | Texte du bandeau de programme, éditeur jour par jour, texte du bandeau et fiche Absence. | `public/assets/program-editor.js`, `public/assets/absence-view.js` |
+| Programme, absence et aération (interface) | Texte du bandeau de programme, éditeur jour par jour, texte du bandeau et fiche Absence, texte du bandeau et fiche Aérer. | `public/assets/program-editor.js`, `public/assets/absence-view.js`, `public/assets/airing-view.js` |
 | Tests dans le navigateur | Serveur d'essai (application + vrai code du relais + faux cloud Atlantic en mémoire) et scénario Chromium : parcours, Atlantic qui ne confirme pas, mise en page, accessibilité (axe-core). | `e2e/` |
 | Installation sur l'écran d'accueil | Manifeste et icônes. | `public/manifest.webmanifest`, `public/assets/icons/` |
 | Diagnostic | Lecture seule de tout ce que le compte expose, données sensibles masquées. | `src/diagnostic.js`, `public/diagnostic.html` |
@@ -147,10 +148,45 @@ hub refuse cette copie, l'absence reste enregistrée sur le logement : la répon
 
 | Route | Rôle |
 | --- | --- |
-| `GET /api/state` | Pièces (avec leur programme) et absence |
+| `GET /api/state` | Pièces (avec leur programme), absence et aération en cours |
 | `POST /api/rooms/:id` | Réglages : `mode`, `setpoint`, `fan`, `louver`, `powerful`, `economy`, `program`, `schedule` |
 | `POST /api/absence` | Programmer une absence `{ start, end }` (secondes Unix) |
 | `DELETE /api/absence` | Annuler l'absence |
+| `POST /api/airing` | Aérer `{ minutes }` (10 ou 15) |
+| `DELETE /api/airing` | Rallumer maintenant |
+
+## Aération
+
+```
+Téléphone            Worker                          Minuteur (Durable Object)
+   │ POST /api/airing  │ relit l'état chez Atlantic      │
+   │ ────────────────▶ │ begin : pièces, modes, fin ───▶ │ enregistre, puis pose un réveil
+   │                   │ mode 0 sur chaque pièce allumée │
+   │ ◀── 200 / 202 ─── │                                 │
+   │                                              … 10 ou 15 min …
+   │                                                     │ réveil : relit l'état, rallume,
+   │                                                     │ réactive le programme si besoin
+```
+
+- **Le rallumage est enregistré avant l'arrêt.** Si le relais s'interrompt entre les
+  deux, les pièces se rallument quand même.
+- **Pourquoi un Durable Object** : l'offre gratuite de Cloudflare l'inclut, son réveil
+  survit à un redémarrage et il est livré au moins une fois. Le mode Absence
+  d'Atlantic ne convient pas : 15 min au moins, et sa reprise n'est pas encore
+  confirmée sur les unités.
+- **Au réveil**, une pièce n'est rallumée que si elle est encore à l'arrêt : un mode
+  choisi entre-temps à la télécommande est gardé. Un mode choisi dans Cocon retire la
+  pièce de l'aération. Une pièce dont le programme prévoyait un arrêt pendant la pause
+  reste à l'arrêt.
+- **« Rallumer maintenant »** écrit toujours le mode, sans se fier à la vue d'Atlantic :
+  juste après l'arrêt, elle peut encore montrer les pièces allumées.
+- **Échecs** : une pièce non confirmée est réessayée après 1, 2, 3, 4 puis 5 min, et
+  toutes les 5 min ensuite, pendant 2 h. Les autres ne sont pas rejouées.
+- **Données gardées** : heure de fin, et pour chaque pièce son numéro, son nom, son mode
+  et le suivi du programme. Elles sont effacées à la fin de l'aération.
+- **Déploiement** : Cloudflare ne permet pas de revenir, depuis son tableau de bord, à
+  une version antérieure à la création du minuteur. Pour annuler, on publie un nouveau
+  commit.
 
 ## Sécurité
 
@@ -176,6 +212,8 @@ hub refuse cette copie, l'absence reste enregistrée sur le logement : la répon
 - Absence : les dates doivent être des entiers. Le départ ne peut pas être passé
   (5 min de tolérance), le retour doit le suivre d'au moins 15 min et arriver dans
   moins d'un an. Le PUT ne renvoie que les champs modifiables du logement.
+- Aération : la durée doit être 10 ou 15 ; les pièces et leurs modes sont lus chez
+  Atlantic, jamais repris du téléphone.
 - Commandes : la pièce doit exister dans le logement et être une pièce climatisée
   (le hub est refusé). Le réglage doit faire partie d'une liste fermée et la valeur
   doit être autorisée par l'unité : modes déclarés, bornes et pas de consigne,
