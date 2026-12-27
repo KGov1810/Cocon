@@ -1,5 +1,5 @@
 /**
- * Écran d'une pièce : onglets, marche/arrêt, bandeau (programme ou absence),
+ * Écran d'une pièce : onglets, marche/arrêt, bandeau (programme, absence ou aération),
  * grand chiffre réglable au doigt, niveau coloré et vague, lignes d'état,
  * quatre tuiles et couleur de la barre d'état.
  *
@@ -33,6 +33,7 @@ import {
   waveLevel,
 } from "./logic.js";
 import { absenceText } from "./absence-view.js";
+import { airingText } from "./airing-view.js";
 import { programLine } from "./program-editor.js";
 import { icon } from "./ui.js";
 
@@ -244,6 +245,7 @@ export function createRoomView(handlers) {
   power.addEventListener("click", () => room && handlers.onPower(room.id));
   ribbon.addEventListener("click", () => {
     if (ribbon.dataset.kind === "absence") return handlers.onAbsence();
+    if (ribbon.dataset.kind === "airing") return handlers.onAiring();
     if (room) handlers.onOpen(room.id, "program");
   });
 
@@ -359,7 +361,7 @@ export function createRoomView(handlers) {
     setThemeColor(on && !absent ? getComputedStyle(scene).getPropertyValue("--scene-bg").trim() : null);
   }
 
-  /** Marche/arrêt et bandeau : absence en cours, sinon programme de la pièce. */
+  /** Marche/arrêt et bandeau : absence, sinon aération, sinon programme de la pièce. */
   function renderBar(on) {
     power.hidden = !room.available;
     power.disabled = Boolean(ctx.request);
@@ -368,18 +370,22 @@ export function createRoomView(handlers) {
     power.setAttribute("aria-label", on ? `Éteindre : ${room.name}` : `Allumer : ${room.name}`);
 
     const absence = absenceText(ctx.absence);
+    const airing = airingText(ctx.airing);
     let text = null;
     let iconName = "calendar";
     if (absence) {
       text = absence;
       iconName = "bag";
+    } else if (airing) {
+      text = airing;
+      iconName = "window";
     } else if (room.program && room.available) {
       text = programLine(room) ?? "Programme désactivé · le régler";
       iconName = room.program.override?.active ? "clock" : "calendar";
     }
     ribbon.hidden = !text;
     $("ribbon-text").textContent = text ?? "";
-    ribbon.dataset.kind = absence ? "absence" : "program";
+    ribbon.dataset.kind = absence ? "absence" : airing ? "airing" : "program";
     if (ribbon.dataset.icon !== iconName) {
       ribbon.dataset.icon = iconName;
       $("ribbon-icon").replaceChildren(icon(iconName));
@@ -388,7 +394,8 @@ export function createRoomView(handlers) {
 
   /** Ligne d'état, conflit multi-split, retour de commande (ou heure de mise à jour). */
   function renderStatus(on, absent) {
-    $("status-line").textContent = ctx.request ?? describeRoom(room, { absent, onMode: ctx.onMode });
+    const airingMode = ctx.airing?.rooms.find((r) => r.id === room.id)?.mode;
+    $("status-line").textContent = ctx.request ?? describeRoom(room, { absent, onMode: ctx.onMode, airingMode });
     const conflict = on && !absent ? conflictWith(rooms, room.id, room.mode) : null;
     $("conflict-line").hidden = !conflict;
     $("conflict-line").textContent = conflict

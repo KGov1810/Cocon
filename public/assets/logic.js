@@ -180,6 +180,14 @@ export function describeAbsence(absence, timeZone) {
   return `Absence programmée du ${formatMoment(absence.start, timeZone)} au ${formatMoment(absence.end, timeZone)}`;
 }
 
+export function describeAiring(airing, now, timeZone) {
+  if (!airing) return null;
+  if (airing.late) return "Rallumage en retard";
+  if (now >= airing.endsAt) return "Fin de l'aération, rallumage…";
+  const time = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone });
+  return `Aération jusqu'à ${time.format(airing.endsAt)}`;
+}
+
 /* ---------- Écran d'une pièce : chiffre, niveau, vague et gestes ---------- */
 
 /** Libellés des modes, en entier (titres) et en court (onglets, tuiles, choix). */
@@ -219,7 +227,7 @@ export function shownStatus(status, now) {
  * Ligne d'état sous le chiffre.
  * @param {{ absent?: boolean, onMode?: string | null }} context  absence en cours ; mode de rallumage
  */
-export function describeRoom(room, { absent, onMode } = {}) {
+export function describeRoom(room, { absent, onMode, airingMode } = {}) {
   if (!room.available) return "Unité injoignable : vérifiez le hub Cozytouch.";
   if (absent) return "Arrêtée pendant l'absence";
   const t = typeof room.temperature === "number" ? room.temperature : null;
@@ -237,6 +245,7 @@ export function describeRoom(room, { absent, onMode } = {}) {
     case "unknown":
       return "État inconnu : actualisez dans un instant";
     default:
+      if (airingMode) return `En pause · se rallumera en ${MODE_LABEL[airingMode].toLowerCase()}`;
       return onMode ? `À l'arrêt · se rallumera en ${MODE_LABEL[onMode].toLowerCase()}` : "À l'arrêt";
   }
 }

@@ -144,6 +144,18 @@ bouton n'apparaît pas si le hub Cozytouch est illisible) : départ maintenant o
 s'arrêtent pendant l'absence et reprennent leur mode au retour. Elle s'annule d'un
 appui.
 
+**Aérer** (bouton fenêtre, à droite du bandeau) : choisissez 10 ou 15 min. Toutes les
+unités allumées s'arrêtent, puis chacune se rallume seule dans son mode, avec son
+programme si elle le suivait, même téléphone fermé.
+- Le bandeau affiche « Aération jusqu'à 20:45 » sur tous les téléphones. Touchez-le
+  pour **Rallumer maintenant**.
+- Une pièce déjà à l'arrêt le reste. Si vous changez le mode d'une pièce pendant
+  l'aération, votre choix est gardé. Si son programme prévoit un arrêt pendant
+  l'aération, elle reste à l'arrêt.
+- Si Atlantic ne répond pas au moment du rallumage, le bandeau passe à « Rallumage en
+  retard » et Cocon réessaie pendant 2 heures. Au-delà, il faut rallumer à la main.
+- L'aération ne se lance pas pendant une absence, ni juste avant.
+
 **Pour la deuxième personne** : générez-lui une clé depuis le diagnostic, ajoutez-la
 au secret `ACCESS_KEYS` (`Kevin:clé1, Prénom:clé2`), puis envoyez-lui l'adresse et
 sa clé. Le menu **…** en haut à droite donne accès à l'actualisation, au diagnostic

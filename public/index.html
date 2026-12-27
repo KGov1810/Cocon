@@ -44,10 +44,13 @@
 
         <p id="banner" class="banner" role="alert" hidden></p>
 
-        <button id="ribbon" class="ribbon" type="button" hidden>
-          <span id="ribbon-icon" class="ribbon__icon" aria-hidden="true"></span>
-          <span id="ribbon-text" class="ribbon__text"></span>
-        </button>
+        <div class="strip">
+          <button id="ribbon" class="ribbon" type="button" hidden>
+            <span id="ribbon-icon" class="ribbon__icon" aria-hidden="true"></span>
+            <span id="ribbon-text" class="ribbon__text"></span>
+          </button>
+          <button id="open-airing" class="tool strip__tool" type="button" aria-label="Aérer toute la maison" hidden></button>
+        </div>
 
         <main id="room" class="room">
           <div id="loading" class="loading-rooms">
@@ -95,6 +98,8 @@
 
     <!-- Absence (toute la maison) : rempli par app.js -->
     <dialog id="absence" class="sheet" aria-labelledby="absence-title"></dialog>
+
+    <dialog id="airing" class="sheet sheet--small" aria-labelledby="airing-title"></dialog>
 
     <!-- Options du compte -->
     <dialog id="more" class="sheet sheet--small" aria-labelledby="more-title">

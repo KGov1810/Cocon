@@ -44,6 +44,7 @@ const ICONS = {
   calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
   clock: "M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M12 8v4l3 2",
   bag: "M4 8h16v11H4zM9 8V5h6v3M4 13h16",
+  window: "M5 3h14v16H5zM12 3v16M5 11h14M3 21h18",
 };
 
 export function icon(name) {

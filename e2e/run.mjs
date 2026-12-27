@@ -361,6 +361,98 @@ async function programPanel(browser) {
   }
 }
 
+async function airing(browser) {
+  console.log("Aération");
+  const server = await startServer({ airingMs: 14_000 });
+  const page = await openPage(browser);
+  const other = await openPage(browser);
+  const ribbon = (target, hasText) => target.locator("#ribbon-text", { hasText }).waitFor(CONFIRMED);
+  const mode = (target, wanted) =>
+    target.waitForFunction((m) => document.getElementById("app").dataset.mode === m, wanted, CONFIRMED);
+  const openAiring = async () => {
+    await page.click("#open-airing");
+    await page.waitForSelector("dialog#airing[open]");
+  };
+  const button = (name) => page.locator("#airing button", { hasText: name });
+  const reload = async (target) => {
+    await target.click("#open-more");
+    await target.click("#refresh");
+    await target.keyboard.press("Escape");
+  };
+  try {
+    await signIn(page, server.url);
+    await signIn(other, server.url);
+
+    await step("panneau Aérer : ce qui va s'arrêter et se rallumer", async () => {
+      await openAiring();
+      assert.deepEqual(await page.locator("#airing li").allInnerTexts(), [
+        "Chambre : se rallumera en chauffage",
+        "Salon : restera à l'arrêt",
+      ]);
+      assert.deepEqual(await page.locator("#airing .chips button").allInnerTexts(), ["10 min", "15 min"]);
+    });
+
+    await step("aérer 10 min : l'écran attend Atlantic, puis passe en pause", async () => {
+      await button("10 min").click();
+      assert.ok(!(await page.isVisible("dialog#airing[open]")));
+      assert.equal(await text(page, "#status-line"), "Aération de 10 min demandée");
+      assert.equal(await page.getAttribute("#app", "data-mode"), "heat", "pas avant la réponse d'Atlantic");
+      await waitConfirmed(page);
+      assert.equal(await page.getAttribute("#app", "data-mode"), "off");
+      assert.match(await page.textContent("#ribbon-text"), /^Aération jusqu'à \d\d:\d\d$/);
+      assert.equal(await text(page, "#status-line"), "En pause · se rallumera en chauffage");
+      assert.ok(await page.isHidden("#open-airing"), "le bandeau suffit pendant l'aération");
+    });
+
+    await step("l'autre téléphone voit l'aération", async () => {
+      await page.waitForTimeout(3500);
+      await reload(page);
+      await reload(other);
+      await ribbon(other, /^Aération jusqu'à/);
+      await mode(other, "off");
+    });
+
+    await step("à l'heure dite, la pièce se rallume sans aucune action", async () => {
+      await page.waitForTimeout(12_000);
+      await reload(page);
+      await mode(page, "heat");
+      await ribbon(page, /^Programme/);
+      assert.equal(await page.locator("#tabs .tab").nth(1).getAttribute("aria-label"), "Salon, —, Arrêt");
+    });
+
+    await step("rallumer maintenant : la pièce repart et le bandeau disparaît", async () => {
+      await openAiring();
+      await button("15 min").click();
+      await waitConfirmed(page);
+      await ribbon(page, /^Aération jusqu'à/);
+      await page.waitForTimeout(3500);
+      await reload(page);
+      await page.click("#ribbon");
+      await page.waitForSelector("dialog#airing[open]");
+      await button("Rallumer maintenant").click();
+      await waitConfirmed(page);
+      assert.equal(await page.getAttribute("#app", "data-mode"), "heat");
+      assert.match(await page.textContent("#ribbon-text"), /^Programme/);
+    });
+
+    await step("tout est à l'arrêt : le panneau le dit et ne propose rien", async () => {
+      await page.waitForTimeout(3500);
+      await page.click("#power");
+      await waitConfirmed(page);
+      await openAiring();
+      assert.equal(await text(page, "#airing .notice"), "Toutes les pièces sont déjà à l'arrêt.");
+      assert.ok(await button("10 min").isDisabled());
+      await button("Fermer").click();
+    });
+
+    await step("aucune erreur dans la console", async () => assert.deepEqual([...page.errors, ...other.errors], []));
+  } finally {
+    await page.context().close();
+    await other.context().close();
+    await server.close();
+  }
+}
+
 /* ---------- 2. Atlantic qui ne confirme pas ---------- */
 
 async function silentAtlantic(browser) {
@@ -456,6 +548,7 @@ async function accessibility(browser, url) {
       await page.locator("#sheet button", { hasText: "Modifier le programme" }).click();
     });
     await sheet("absence", () => page.click("#open-absence-top"));
+    await sheet("aérer", () => page.click("#open-airing"));
     await sheet("menu « … »", () => page.click("#open-more"));
     await page.goto(`${url}/diagnostic`);
     await page.waitForSelector("#report:not([hidden])");
@@ -472,6 +565,7 @@ let failed = false;
 try {
   await journey(browser, server.url);
   await programPanel(browser);
+  await airing(browser);
   await silentAtlantic(browser);
   await layouts(browser, server.url);
   await accessibility(browser, server.url);

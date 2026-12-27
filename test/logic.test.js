@@ -8,6 +8,7 @@ import {
   conflictWith,
   daysFor,
   describeAbsence,
+  describeAiring,
   describeRoom,
   describeNext,
   describeOutcome,
@@ -232,6 +233,26 @@ describe("absence : affichage", () => {
 
 /* ---------- Écran d'une pièce : chiffre, niveau, vague et gestes ---------- */
 
+describe("aération : affichage", () => {
+  const endsAt = Date.UTC(2026, 11, 28, 19, 45);
+  const airing = { endsAt, late: false, rooms: [{ id: 1, mode: "heat" }] };
+  const line = (value, now) => describeAiring(value, now, "Europe/Paris");
+
+  it("donne l'heure de fin, puis dit que les pièces se rallument", () => {
+    assert.equal(line(airing, endsAt - 1), "Aération jusqu'à 20:45");
+    assert.equal(line(airing, endsAt), "Fin de l'aération, rallumage…");
+  });
+
+  it("signale un rallumage en retard", () => {
+    assert.equal(line({ ...airing, late: true }, endsAt + 60_000), "Rallumage en retard");
+  });
+
+  it("se tait quand aucune aération n'est en cours", () => {
+    assert.equal(line(null, endsAt), null);
+    assert.equal(line(undefined, endsAt), null);
+  });
+});
+
 describe("écran : le grand chiffre", () => {
   it("sépare l'entier et la décimale", () => {
     assert.deepEqual(splitTemperature(21.5), { whole: "21", decimal: ",5" });
@@ -385,6 +406,15 @@ describe("écran : état de la pièce", () => {
   it("annonce le mode de rallumage d'une pièce arrêtée", () => {
     assert.equal(describeRoom(room({ mode: "off" }), { onMode: "heat" }), "À l'arrêt · se rallumera en chauffage");
     assert.equal(describeRoom(room({ mode: "off" }), {}), "À l'arrêt");
+    assert.equal(
+      describeRoom(room({ mode: "off" }), { onMode: "cool", airingMode: "heat" }),
+      "En pause · se rallumera en chauffage",
+    );
+    assert.equal(
+      describeRoom(room({ temperature: 19 }), { airingMode: "heat" }),
+      "Chauffe pour atteindre la consigne",
+      "pièce rallumée entre-temps",
+    );
   });
 
   it("donne la priorité à la panne puis à l'absence", () => {

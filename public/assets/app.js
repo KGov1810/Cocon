@@ -18,6 +18,7 @@ import { createSignin, signOut } from "./session.js";
 import { enableSheetDismiss, icon, sheetGrab, sheetStatus } from "./ui.js";
 import { editorView, openEditor, reloadEditor } from "./program-editor.js";
 import { absenceView, newAbsenceForm } from "./absence-view.js";
+import { airingText, airingView } from "./airing-view.js";
 import { createRoomView } from "./room-view.js";
 import { settingsView } from "./settings-view.js";
 
@@ -50,6 +51,7 @@ const state = {
   absenceForm: null, // formulaire de la fiche Absence
   absenceBusy: false,
   absenceStatus: null, // { kind, text, at }
+  airing: null,
 };
 
 const roomById = (id) => state.view.find((r) => r.id === id);
@@ -106,6 +108,7 @@ async function refresh() {
     const data = await api("GET", "/api/state");
     state.raw = data.rooms;
     state.absence = data.absence;
+    state.airing = data.airing;
     state.updatedAt = data.updatedAt;
     state.error = null;
     for (const room of data.rooms) rememberMode(room.id, room.mode);
@@ -265,6 +268,7 @@ const roomView = createRoomView({
   onOpen: openSheet,
   onPower: togglePower,
   onAbsence: openAbsence,
+  onAiring: openAiring,
 });
 
 function renderRoom() {
@@ -281,6 +285,7 @@ function renderRoom() {
     rooms: state.view,
     room,
     absence: state.absence,
+    airing: state.airing,
     request: state.busy.get(room.id) ?? null,
     status: shownStatus(state.status.get(room.id), Date.now()),
     updatedAt: state.updatedAt,
@@ -416,6 +421,58 @@ async function sendAbsence(window) {
   }
 }
 
+const airingDialog = $("airing");
+
+let airingSignature = null;
+
+function renderAiring() {
+  const busy = state.view.some((room) => state.busy.has(room.id));
+  const signature = JSON.stringify([state.airing, airingText(state.airing), busy, state.view]);
+  if (signature === airingSignature) return;
+  airingSignature = signature;
+  const view = airingView(state.airing, state.view, {
+    busy,
+    onStart: (minutes) => sendAiring(minutes),
+    onRestart: () => sendAiring(null),
+    onClose: () => airingDialog.close(),
+  });
+  airingDialog.replaceChildren(sheetGrab(), view.head, el("div", { class: "sheet__body" }, view.body));
+}
+
+function openAiring() {
+  renderAiring();
+  airingDialog.showModal();
+}
+
+async function sendAiring(minutes) {
+  const ids = state.view.map((room) => room.id);
+  const restarting = minutes === null ? state.airing.rooms : [];
+  const report = (kind, text) => ids.forEach((id) => setStatus(id, kind, text));
+  for (const id of ids) state.busy.set(id, minutes === null ? "Rallumage demandé" : `Aération de ${minutes} min demandée`);
+  report("sending", WAITING_TEXT);
+  airingDialog.close();
+  render();
+  try {
+    const result = minutes === null ? await api("DELETE", "/api/airing") : await api("POST", "/api/airing", { minutes });
+    const confirmed = result.status === "confirmed";
+    state.airing = result.airing;
+    for (const { id, mode } of restarting) {
+      if (confirmed) setOptimistic(id, { mode });
+      else dropOptimistic(id, { mode });
+    }
+    if (minutes !== null && confirmed) for (const { id } of result.airing.rooms) setOptimistic(id, { mode: "off" });
+    report(confirmed ? "ok" : "pending", describeOutcome(result));
+    setTimeout(refresh, confirmed ? 1500 : 8000);
+  } catch (err) {
+    if (err.status === 401) return showSignin(err.message);
+    report("error", err.message);
+    refresh();
+  } finally {
+    for (const id of ids) state.busy.delete(id);
+    render();
+  }
+}
+
 /* ---------- Rendu ---------- */
 
 function render() {
@@ -432,9 +489,12 @@ function render() {
   renderRoom();
   // Sans hub Cozytouch lisible, pas d'absence à programmer.
   $("open-absence-top").hidden = state.absence?.available === false;
+  $("open-airing").hidden = !state.view.length || state.absence?.status === "on" || Boolean(state.airing);
 
   // La fiche Absence suit l'état reçu, sauf pendant une saisie.
   if (absenceDialog.open && !state.absenceBusy && !absenceDialog.contains(document.activeElement)) renderAbsence();
+
+  if (airingDialog.open) renderAiring();
 
   $("banner").hidden = !state.error;
   $("banner").textContent = state.error ?? "";
@@ -459,7 +519,7 @@ document.body.prepend(signin.node);
 
 function showSignin(message) {
   clearInterval(pollTimer);
-  for (const dialog of [sheet, $("more"), absenceDialog]) if (dialog.open) dialog.close();
+  for (const dialog of [sheet, $("more"), absenceDialog, airingDialog]) if (dialog.open) dialog.close();
   $("app").hidden = true;
   roomView.clear();
   signin.show(message);
@@ -481,10 +541,12 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !$("app").hidden) refresh();
 });
 
-for (const dialog of [sheet, $("more"), absenceDialog]) enableSheetDismiss(dialog);
+for (const dialog of [sheet, $("more"), absenceDialog, airingDialog]) enableSheetDismiss(dialog);
 
 $("open-absence-top").append(icon("bag"));
 $("open-absence-top").addEventListener("click", openAbsence);
+$("open-airing").append(icon("window"));
+$("open-airing").addEventListener("click", openAiring);
 $("open-more").append(icon("more"));
 $("open-more").addEventListener("click", () => $("more").showModal());
 $("more").querySelector("[data-close]").addEventListener("click", () => $("more").close());
