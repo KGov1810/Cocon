@@ -389,7 +389,7 @@ async function airing(browser) {
         "Chambre : se rallumera en chauffage",
         "Salon : restera à l'arrêt",
       ]);
-      assert.deepEqual(await page.locator("#airing .chips button").allInnerTexts(), ["10 min", "15 min"]);
+      assert.deepEqual(await page.locator("#airing .chips button").allInnerTexts(), ["10 min", "15 min", "20 min"]);
     });
 
     await step("aérer 10 min : l'écran attend Atlantic, puis passe en pause", async () => {
@@ -422,7 +422,7 @@ async function airing(browser) {
 
     await step("rallumer maintenant : la pièce repart et le bandeau disparaît", async () => {
       await openAiring();
-      await button("15 min").click();
+      await button("20 min").click();
       await waitConfirmed(page);
       await ribbon(page, /^Aération jusqu'à/);
       await page.waitForTimeout(3500);

@@ -131,6 +131,16 @@ describe("aération : du départ au rallumage", () => {
     assert.equal(home.storage.alarmAt, null);
   });
 
+  for (const minutes of [10, 15, 20]) {
+    it(`rallume au bout de ${minutes} minutes`, async () => {
+      const home = house();
+      assert.equal((await home.air(minutes)).status, 200);
+      assert.ok(Math.abs(home.storage.alarmAt - (START + minutes * MINUTE)) < 5000);
+      await home.ring();
+      assert.deepEqual(modes(home), ["4", "3"]);
+    });
+  }
+
   it("montre l'aération en cours à tous les téléphones", async () => {
     const home = house();
     assert.equal((await home.state()).airing, null);
@@ -327,7 +337,7 @@ describe("aération : rallumage difficile", () => {
 });
 
 describe("aération : départ refusé ou incertain", () => {
-  for (const minutes of [undefined, 0, 5, 20, "10", 10.5]) {
+  for (const minutes of [undefined, 0, 5, 25, "10", 10.5]) {
     it(`refuse la durée ${JSON.stringify(minutes)}`, async () => {
       const home = house();
       const res = await home.air(minutes === undefined ? null : minutes);
