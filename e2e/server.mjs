@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { AiringTimer, restartRooms } from "../src/airing.js";
 import { createAtlanticClient, resetTokenCache } from "../src/atlantic.js";
 import { resetSetupCache } from "../src/commands.js";
+import { Notifier } from "../src/push.js";
 import { defaultSleep as sleep, handleApi } from "../src/worker.js";
 import { airingBinding, memoryStorage } from "../test/fixtures/airing.js";
 import { makeSetup } from "../test/fixtures/setup.js";
@@ -132,8 +133,8 @@ async function serveFile(pathname, headers) {
 
 /**
  * Démarre le serveur sur un port libre, avec un faux cloud neuf.
- * @param {{ silent?: boolean, airingMs?: number }} [options] silent : Atlantic ne confirme jamais ; airingMs : durée réelle d'une aération
- * @returns {Promise<{ url: string, close: () => Promise<void> }>}
+ * @param {{ silent?: boolean, airingMs?: number }} [options] silent : Atlantic ne confirme jamais ; airingMs : durée réelle entre deux réveils du minuteur
+ * @returns {Promise<{ url: string, apple: object, notifier: object, close: () => Promise<void> }>}
  */
 export async function startServer(options = {}) {
   resetTokenCache();
@@ -144,10 +145,19 @@ export async function startServer(options = {}) {
     clearTimeout(alarm);
     if (at !== null) alarm = setTimeout(() => timer.alarm(), options.airingMs ?? at - Date.now());
   });
+  const apple = { status: 201, received: [] };
+  const notifier = new Notifier(storage, {
+    names: () => ["Essai"],
+    fetchImpl: async (url, init) => {
+      apple.received.push({ url, at: Date.now(), ...init });
+      return new Response(null, { status: apple.status });
+    },
+  });
   const timer = new AiringTimer(storage, {
+    notify: (message) => notifier.send(message),
     restart: (rooms) => restartRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now: Date.now, sleep }),
   });
-  const env = { ...ENV, AIRING: airingBinding(timer) };
+  const env = { ...ENV, AIRING: airingBinding(timer, notifier) };
   const headers = await readHeaders();
 
   const server = http.createServer(async (req, res) => {
@@ -171,6 +181,8 @@ export async function startServer(options = {}) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://localhost:${server.address().port}`,
+    apple,
+    notifier,
     close: () => {
       clearTimeout(alarm);
       return new Promise((resolve) => server.close(resolve));

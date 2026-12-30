@@ -24,6 +24,13 @@ export function memoryStorage(onAlarm = () => {}) {
   };
 }
 
-export const airingBinding = (timer) => ({ getByName: () => timer });
+export function airingBinding(timer, notifier) {
+  if (notifier) {
+    timer.pushKey = () => notifier.publicKey();
+    timer.subscribe = (device) => notifier.add(device);
+    timer.unsubscribe = (endpoint) => notifier.remove(endpoint);
+  }
+  return { getByName: () => timer };
+}
 
-export const idleAiring = () => airingBinding(new AiringTimer(memoryStorage(), { restart: async () => [] }));
+export const idleAiring = () => airingBinding(new AiringTimer(memoryStorage(), { restart: async () => [], notify: async () => {} }));

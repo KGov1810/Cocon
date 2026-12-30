@@ -16,12 +16,14 @@ iPhone (appli web Cocon)  →  Worker Cloudflare « cocon »  →  Cloud Atlanti
 | Programme | Lit les programmes chaud et froid, calcule le prochain changement à l'heure du logement, valide un jour de programme et le traduit en écritures. Gère aussi la dérogation jusqu'au prochain changement. | `src/program.js` |
 | Absence | Lit l'état sur le hub ; valide une fenêtre ; prépare le PUT du logement. | `src/absence.js` |
 | Aération | Arrête les unités allumées et retient leur mode ; un minuteur Cloudflare (Durable Object) les rallume à l'heure dite. `src/index.js` est le point d'entrée du Worker : il relie ce minuteur aux routes. | `src/airing.js`, `src/index.js` |
+| Notifications | Garde l'adresse des téléphones qui ont activé le réglage, chiffre chaque message et l'envoie à Apple. | `src/push.js` |
 | Commandes | Lit l'état (avec un cache de 60 s pour les commandes), exécute les écritures et suit leur confirmation. Gère aussi l'absence. | `src/commands.js`, `src/errors.js` |
 | Tableau de bord : état et envois | État de l'écran, lecture toutes les 20 s, envoi des commandes (une à la fois par pièce), valeurs affichées dès la confirmation d'Atlantic (la consigne, elle, tout de suite), enchaînement des panneaux. | `public/index.html`, `public/assets/app.*` |
 | Tableau de bord : écran de la pièce | Une pièce à la fois, colorée selon son état : onglets, marche/arrêt, bandeau, consigne réglée au doigt, niveau et vague, lignes d'état, quatre tuiles, couleur de la barre d'état. | `public/assets/room-view.js` |
 | Tableau de bord : panneaux de réglages | Contenu des panneaux Mode, Vitesse, Volets, Options et Programme. | `public/assets/settings-view.js` |
 | Logique d'affichage et éléments partagés | Calculs sans DOM, testés (`test/logic.test.js`) ; icônes, choix, interrupteurs, poignée, en-tête, ligne d'état et fermeture des panneaux. | `public/assets/logic.js`, `public/assets/ui.js` |
 | Programme, absence et aération (interface) | Texte du bandeau de programme, éditeur jour par jour, texte du bandeau et fiche Absence, texte du bandeau et fiche Aérer. | `public/assets/program-editor.js`, `public/assets/absence-view.js`, `public/assets/airing-view.js` |
+| Notifications (interface) | Réglage du menu « … », inscription du téléphone, script de fond qui affiche les notifications reçues. | `public/assets/notifications.js`, `public/sw.js` |
 | Tests dans le navigateur | Serveur d'essai (application + vrai code du relais + faux cloud Atlantic en mémoire) et scénario Chromium : parcours, Atlantic qui ne confirme pas, mise en page, accessibilité (axe-core). | `e2e/` |
 | Installation sur l'écran d'accueil | Manifeste et icônes. | `public/manifest.webmanifest`, `public/assets/icons/` |
 | Diagnostic | Lecture seule de tout ce que le compte expose, données sensibles masquées. | `src/diagnostic.js`, `public/diagnostic.html` |
@@ -154,6 +156,9 @@ hub refuse cette copie, l'absence reste enregistrée sur le logement : la répon
 | `DELETE /api/absence` | Annuler l'absence |
 | `POST /api/airing` | Aérer `{ minutes }` (5, 10, 15 ou 20) |
 | `DELETE /api/airing` | Rallumer maintenant |
+| `GET /api/notifications` | Clé publique du relais, pour abonner un téléphone |
+| `POST /api/notifications` | Inscrire ce téléphone (abonnement donné par l'iPhone) |
+| `DELETE /api/notifications` | Effacer ce téléphone `{ endpoint }` |
 
 ## Aération
 
@@ -164,6 +169,7 @@ Téléphone            Worker                          Minuteur (Durable Object)
    │                   │ mode 0 sur chaque pièce allumée │
    │ ◀── 200 / 202 ─── │                                 │
    │                                       … 5, 10, 15 ou 20 min …
+   │ ◀──────────── notification (par Apple) ──────────── │ réveil, 2 min avant la fin
    │                                                     │ réveil : relit l'état, rallume,
    │                                                     │ réactive le programme si besoin
 ```
@@ -182,6 +188,9 @@ Téléphone            Worker                          Minuteur (Durable Object)
   juste après l'arrêt, elle peut encore montrer les pièces allumées.
 - **Échecs** : une pièce non confirmée est réessayée après 1, 2, 3, 4 puis 5 min, et
   toutes les 5 min ensuite, pendant 2 h. Les autres ne sont pas rejouées.
+- **Notifications** : le minuteur a deux réveils, l'annonce puis le rallumage. Le second
+  est posé avant d'écrire à Apple : une notification perdue ne retarde pas le rallumage.
+  Une alerte part après deux essais ratés, une autre à l'abandon.
 - **Données gardées** : heure de fin, et pour chaque pièce son numéro, son nom, son mode
   et le suivi du programme. Elles sont effacées à la fin de l'aération.
 - **Déploiement** : Cloudflare ne permet pas de revenir, depuis son tableau de bord, à
@@ -212,6 +221,16 @@ Téléphone            Worker                          Minuteur (Durable Object)
 - Absence : les dates doivent être des entiers. Le départ ne peut pas être passé
   (5 min de tolérance), le retour doit le suivre d'au moins 15 min et arriver dans
   moins d'un an. Le PUT ne renvoie que les champs modifiables du logement.
+- Notifications :
+  - le relais n'écrit qu'aux adresses `https://*.push.apple.com` et ne suit aucune
+    redirection ;
+  - chaque message est chiffré pour un seul téléphone (RFC 8291) : Apple le transmet sans
+    pouvoir le lire. Il ne cite ni pièce ni compte ;
+  - la clé qui signe les envois (VAPID) est créée par le relais au premier usage et reste
+    dans le stockage du minuteur. Elle n'est ni dans le dépôt ni dans les secrets ;
+  - l'adresse d'un téléphone est effacée quand on coupe le réglage, quand on se
+    déconnecte, quand Apple ne la connaît plus, ou au premier envoi qui suit le retrait
+    de la clé d'accès de la personne. 10 téléphones au plus.
 - Aération : la durée doit être 5, 10, 15 ou 20 ; les pièces et leurs modes sont lus chez
   Atlantic, jamais repris du téléphone.
 - Commandes : la pièce doit exister dans le logement et être une pièce climatisée

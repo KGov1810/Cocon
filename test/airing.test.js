@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { AiringTimer, restartRooms } from "../src/airing.js";
 import { createAtlanticClient, resetTokenCache } from "../src/atlantic.js";
 import { resetSetupCache } from "../src/commands.js";
+import { Notifier } from "../src/push.js";
 import { handleApi } from "../src/worker.js";
 import { airingBinding, memoryStorage } from "./fixtures/airing.js";
+import { fakePhone } from "./fixtures/phone.js";
 import { makeSetup } from "./fixtures/setup.js";
 
 const ORIGIN = "https://cocon.test";
@@ -62,11 +64,22 @@ function house(overrides = {}) {
     ATLANTIC_API: "https://atlantic.test",
   };
   const deps = { fetchImpl: cloud.fetchImpl, now, sleep };
+  const notices = [];
   const timer = new AiringTimer(storage, {
     now,
+    notify: async (message) => void notices.push({ title: message.title, at: clock }),
     restart: (rooms) => restartRooms(createAtlanticClient(env, deps), env, rooms, { now, sleep }),
   });
-  env.AIRING = airingBinding(timer);
+  const apple = { status: 201, received: [] };
+  const notifier = new Notifier(storage, {
+    now,
+    names: () => ["Kevin"],
+    fetchImpl: async (url, init) => {
+      apple.received.push({ url, ...init });
+      return new Response(null, { status: apple.status });
+    },
+  });
+  env.AIRING = airingBinding(timer, notifier);
 
   const call = async (method, path, body) => {
     const res = await handleApi(
@@ -85,19 +98,28 @@ function house(overrides = {}) {
     cloud,
     timer,
     storage,
+    notices,
+    apple,
+    notifier,
     now,
+    call,
     air: (minutes = 10) => call("POST", "/api/airing", { minutes }),
     restartNow: () => call("DELETE", "/api/airing"),
     state: async () => (await call("GET", "/api/state")).body,
     command: (roomId, setting, value) => call("POST", `/api/rooms/${roomId}`, { setting, value }),
     absence: (window) => call("POST", "/api/absence", window),
-    async ring() {
+    async wake() {
       const at = storage.alarmAt;
       assert.notEqual(at, null, "aucun réveil prévu");
       clock = Math.max(clock, at);
       storage.alarmAt = null;
       resetSetupCache();
       await timer.alarm();
+    },
+    async ring() {
+      const airing = await timer.read();
+      if (airing && storage.alarmAt < airing.endsAt) await this.wake();
+      await this.wake();
     },
   };
 }
@@ -123,7 +145,7 @@ describe("aération : du départ au rallumage", () => {
       { id: CHAMBRE, mode: "heat" },
       { id: SALON, mode: "cool" },
     ]);
-    assert.ok(Math.abs(home.storage.alarmAt - (START + 10 * MINUTE)) < 5000);
+    assert.ok(Math.abs(started.body.airing.endsAt - (START + 10 * MINUTE)) < 5000);
 
     await home.ring();
     assert.deepEqual(modes(home), ["4", "3"]);
@@ -134,9 +156,11 @@ describe("aération : du départ au rallumage", () => {
   for (const minutes of [5, 10, 15, 20]) {
     it(`rallume au bout de ${minutes} minutes`, async () => {
       const home = house();
-      assert.equal((await home.air(minutes)).status, 200);
-      assert.ok(Math.abs(home.storage.alarmAt - (START + minutes * MINUTE)) < 5000);
+      const { status, body } = await home.air(minutes);
+      assert.equal(status, 200);
+      assert.ok(Math.abs(body.airing.endsAt - (START + minutes * MINUTE)) < 5000);
       await home.ring();
+      assert.ok(home.now() - body.airing.endsAt < 15_000, "pas de retard");
       assert.deepEqual(modes(home), ["4", "3"]);
     });
   }
@@ -148,7 +172,7 @@ describe("aération : du départ au rallumage", () => {
     const { airing } = await home.state();
     assert.deepEqual(airing, body.airing);
     assert.equal(airing.late, false);
-    assert.equal(airing.endsAt, home.storage.alarmAt);
+    assert.equal(airing.endsAt, home.storage.alarmAt + 2 * MINUTE);
   });
 
   it("laisse éteinte une pièce déjà à l'arrêt au départ", async () => {
@@ -333,6 +357,148 @@ describe("aération : rallumage difficile", () => {
     await home.ring();
     assert.deepEqual(modes(home), ["0", "0"]);
     assert.equal(home.storage.alarmAt, null);
+  });
+});
+
+describe("aération : prévenir les téléphones", () => {
+  const titles = (home) => home.notices.map((notice) => notice.title);
+
+  for (const minutes of [5, 10, 15, 20]) {
+    it(`prévient 2 min avant la fin d'une aération de ${minutes} min, sans rien rallumer`, async () => {
+      const home = house();
+      const { endsAt } = (await home.air(minutes)).body.airing;
+      await home.wake();
+      assert.deepEqual(home.notices, [{ title: "Fin de l'aération dans 2 min", at: endsAt - 2 * MINUTE }]);
+      assert.deepEqual(modes(home), ["0", "0"]);
+      assert.equal(home.storage.alarmAt, endsAt);
+      await home.wake();
+      assert.deepEqual(modes(home), ["4", "3"]);
+      assert.equal(home.notices.length, 1);
+    });
+  }
+
+  it("rallume à l'heure même si l'envoi de la notification échoue", async () => {
+    const home = house();
+    const { endsAt } = (await home.air()).body.airing;
+    home.timer.notify = async () => {
+      assert.equal(home.storage.alarmAt, endsAt, "le rallumage est prévu avant d'écrire à Apple");
+      throw new Error("Apple injoignable");
+    };
+    await home.wake();
+    await home.wake();
+    assert.deepEqual(modes(home), ["4", "3"]);
+  });
+
+  it("rallume sans annonce si le premier réveil arrive après la fin", async () => {
+    const home = house();
+    const { endsAt } = (await home.air()).body.airing;
+    home.storage.alarmAt = endsAt + 1000;
+    await home.wake();
+    assert.deepEqual(modes(home), ["4", "3"]);
+    assert.deepEqual(home.notices, []);
+  });
+
+  it("rallume sans deuxième annonce si le réveil de fin arrive un peu trop tôt", async () => {
+    const home = house();
+    const { endsAt } = (await home.air()).body.airing;
+    await home.wake();
+    home.storage.alarmAt = endsAt - 50;
+    await home.wake();
+    assert.deepEqual(modes(home), ["4", "3"]);
+    assert.equal(home.notices.length, 1);
+  });
+
+  it("ne prévient pas quand on a rallumé avant", async () => {
+    const home = house();
+    await home.air();
+    await home.restartNow();
+    assert.equal(home.storage.alarmAt, null);
+    assert.deepEqual(home.notices, []);
+  });
+
+  it("n'annonce pas un redémarrage que le programme empêche", async () => {
+    const offAt2135 = JSON.stringify([[360, 20, 0], [21 * 60 + 35, 16, 1], ...Array(8).fill([0, 0, 0])]);
+    const home = house({ chambre: { [PROGRAM]: "1", 100320: offAt2135 }, salon: {} });
+    await home.air(10);
+    await home.ring();
+    assert.deepEqual(modes(home), ["0", "0"]);
+    assert.deepEqual(home.notices, []);
+  });
+
+  it("reste discret si le deuxième essai suffit", async () => {
+    const home = house();
+    await home.air();
+    home.cloud.down = true;
+    await home.ring();
+    home.cloud.down = false;
+    await home.wake();
+    assert.deepEqual(modes(home), ["4", "3"]);
+    assert.deepEqual(titles(home), ["Fin de l'aération dans 2 min"]);
+  });
+
+  it("alerte une fois après deux essais ratés, puis une fois à l'abandon", async () => {
+    const home = house();
+    const { endsAt } = (await home.air()).body.airing;
+    home.cloud.down = true;
+    while (home.storage.alarmAt !== null) await home.wake();
+    assert.deepEqual(titles(home), ["Fin de l'aération dans 2 min", "Rallumage en retard", "Rallumage impossible"]);
+    const [, late, abandoned] = home.notices;
+    assert.ok(late.at - endsAt < 3 * MINUTE);
+    assert.ok(abandoned.at - endsAt >= 120 * MINUTE);
+  });
+});
+
+describe("notifications : réglage de chaque téléphone", () => {
+  const subscribe = (home, body) => home.call("POST", "/api/notifications", body);
+
+  it("donne la clé publique du relais, jamais la clé privée", async () => {
+    const home = house();
+    const { status, body } = await home.call("GET", "/api/notifications");
+    assert.equal(status, 200);
+    assert.deepEqual(body, { publicKey: await home.notifier.publicKey() });
+  });
+
+  it("inscrit le téléphone au nom de la personne connectée, puis l'efface", async () => {
+    const home = house();
+    const { subscription, endpoint } = await fakePhone();
+    assert.equal((await subscribe(home, { ...subscription, name: "Pirate", origin: "https://pirate.example" })).status, 200);
+    const [device] = await home.notifier.devices();
+    assert.deepEqual([device.name, device.origin, device.endpoint], ["Kevin", ORIGIN, endpoint]);
+    assert.equal(home.apple.received.length, 1);
+
+    assert.equal((await home.call("DELETE", "/api/notifications", { endpoint })).status, 200);
+    assert.deepEqual(await home.notifier.devices(), []);
+  });
+
+  it("le dit quand Apple refuse la notification d'essai", async () => {
+    const home = house();
+    home.apple.status = 403;
+    const res = await subscribe(home, (await fakePhone()).subscription);
+    assert.equal(res.status, 502);
+    assert.match(res.body.error.message, /403/);
+    assert.deepEqual(await home.notifier.devices(), []);
+  });
+
+  it("n'écrit jamais ailleurs que chez Apple", async () => {
+    const home = house();
+    const { subscription } = await fakePhone();
+    const res = await subscribe(home, { ...subscription, endpoint: "https://pirate.example/x" });
+    assert.equal(res.status, 422);
+    assert.equal(home.apple.received.length, 0);
+  });
+
+  it("refuse une demande illisible", async () => {
+    const home = house();
+    assert.equal((await subscribe(home, undefined)).status, 422);
+    assert.equal((await home.call("DELETE", "/api/notifications", {})).status, 422);
+  });
+
+  it("exige une session", async () => {
+    const env = { ACCESS_KEYS: `Kevin:${KEY}` };
+    for (const method of ["GET", "POST", "DELETE"]) {
+      const request = new Request(`${ORIGIN}/api/notifications`, { method, headers: { Origin: ORIGIN } });
+      assert.equal((await handleApi(request, env)).status, 401);
+    }
   });
 });
 

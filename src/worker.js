@@ -15,6 +15,7 @@ import { clearedSessionCookie, identify, matchKey, sessionCookie } from "./auth.
 import { describeTrace, readState, runAbsence, runCommand } from "./commands.js";
 import { buildDiagnostic } from "./diagnostic.js";
 import { CommandError } from "./errors.js";
+import { readSubscription } from "./push.js";
 
 /** Code HTTP renvoyé pour chaque refus de commande. */
 const COMMAND_ERROR_STATUS = {
@@ -204,6 +205,24 @@ export async function handleApi(request, env, deps = {}) {
         : await stopAiring(client, env, airingTimer(env), { now, sleep });
       console.log("Aération", who.name, starting ? `${minutes} min` : "rallumage demandé", result.status, `${result.elapsedMs} ms`);
       return json(result, result.status === "confirmed" ? 200 : 202);
+    }
+
+    if (route === "GET /api/notifications") return json({ publicKey: await airingTimer(env).pushKey() });
+
+    if (route === "POST /api/notifications") {
+      const subscription = readSubscription(await readSmallJson(request));
+      const status = await airingTimer(env).subscribe({ name: who.name, origin: url.origin, ...subscription });
+      if (status !== 201) {
+        throw new CommandError("COMMAND_REFUSED", `Apple n'a pas accepté la notification d'essai (${status ? `code ${status}` : "pas de réponse"}). Réessayez dans un instant.`);
+      }
+      return json({ ok: true });
+    }
+
+    if (route === "DELETE /api/notifications") {
+      const endpoint = (await readSmallJson(request))?.endpoint;
+      if (typeof endpoint !== "string") throw new CommandError("INVALID_VALUE", "Adresse de notification manquante.");
+      await airingTimer(env).unsubscribe(endpoint);
+      return json({ ok: true });
     }
 
     if (route === "GET /api/diagnostic") return json(await buildDiagnostic(client, now));

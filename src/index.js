@@ -2,12 +2,19 @@ import { DurableObject } from "cloudflare:workers";
 
 import { AiringTimer, restartRooms } from "./airing.js";
 import { createAtlanticClient } from "./atlantic.js";
+import { parseAccessKeys } from "./auth.js";
+import { Notifier } from "./push.js";
 import worker, { defaultSleep as sleep } from "./worker.js";
 
 export default worker;
 
 export class Airing extends DurableObject {
+  notifier = new Notifier(this.ctx.storage, {
+    names: () => parseAccessKeys(this.env.ACCESS_KEYS).map(({ name }) => name),
+  });
+
   timer = new AiringTimer(this.ctx.storage, {
+    notify: (message) => this.notifier.send(message),
     restart: (rooms) => restartRooms(createAtlanticClient(this.env), this.env, rooms, { now: Date.now, sleep }),
   });
 
@@ -33,5 +40,17 @@ export class Airing extends DurableObject {
 
   alarm() {
     return this.timer.alarm();
+  }
+
+  pushKey() {
+    return this.notifier.publicKey();
+  }
+
+  subscribe(device) {
+    return this.notifier.add(device);
+  }
+
+  unsubscribe(endpoint) {
+    return this.notifier.remove(endpoint);
   }
 }

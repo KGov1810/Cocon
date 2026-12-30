@@ -5,12 +5,31 @@ const DURATIONS_MIN = [5, 10, 15, 20];
 const MINUTE_MS = 60_000;
 const MAX_RETRY_DELAY_MS = 5 * MINUTE_MS;
 const GIVE_UP_AFTER_MS = 120 * MINUTE_MS;
+const NOTICE_BEFORE_MS = 2 * MINUTE_MS;
+const FAILURES_BEFORE_ALERT = 2;
 const STORAGE_KEY = "airing";
 
+const ENDING_SOON = {
+  title: "Fin de l'aération dans 2 min",
+  body: "Fermez les fenêtres : la pompe à chaleur va redémarrer.",
+  ttl: 120,
+};
+const RESTART_LATE = {
+  title: "Rallumage en retard",
+  body: "Une pièce n'est pas encore rallumée. Cocon réessaie tout seul : ouvrez l'appli pour suivre.",
+  ttl: 3600,
+};
+const RESTART_ABANDONED = {
+  title: "Rallumage impossible",
+  body: "Cocon n'a pas pu rallumer une pièce. Rallumez-la depuis l'appli ou avec la télécommande.",
+  ttl: 12 * 3600,
+};
+
 export class AiringTimer {
-  constructor(storage, { restart, now = Date.now }) {
+  constructor(storage, { restart, notify, now = Date.now }) {
     this.storage = storage;
     this.restart = restart;
+    this.notify = notify;
     this.now = now;
   }
 
@@ -20,8 +39,8 @@ export class AiringTimer {
 
   async begin({ endsAt, rooms }) {
     if (await this.read()) return false;
-    await this.storage.put(STORAGE_KEY, { endsAt, rooms, attempts: 0 });
-    await this.storage.setAlarm(endsAt);
+    await this.storage.put(STORAGE_KEY, { endsAt, rooms, attempts: 0, announced: false });
+    await this.storage.setAlarm(endsAt - NOTICE_BEFORE_MS);
     return true;
   }
 
@@ -49,17 +68,21 @@ export class AiringTimer {
     const endsAt = Math.min(airing.endsAt, now);
     if (now - endsAt >= GIVE_UP_AFTER_MS) {
       console.error("Aération : rallumage abandonné", airing.rooms.map((room) => room.id).join(", "));
-      return this.clear();
+      await this.clear();
+      await this.tell(RESTART_ABANDONED);
+      return null;
     }
     const late = { ...airing, endsAt, attempts: airing.attempts + 1 };
     await this.storage.put(STORAGE_KEY, late);
     await this.storage.setAlarm(now + Math.min(late.attempts * MINUTE_MS, MAX_RETRY_DELAY_MS));
+    if (late.attempts === FAILURES_BEFORE_ALERT) await this.tell(RESTART_LATE);
     return late;
   }
 
   async alarm() {
     const airing = await this.read();
     if (!airing) return;
+    if (!airing.announced && this.now() < airing.endsAt) return this.announce(airing);
     let restarted = [];
     try {
       restarted = await this.restart(airing.rooms);
@@ -68,6 +91,21 @@ export class AiringTimer {
     }
     console.log("Aération terminée", `${restarted.length}/${airing.rooms.length} pièces`, `essai ${airing.attempts + 1}`);
     await this.finish(restarted);
+  }
+
+  async announce(airing) {
+    await this.storage.put(STORAGE_KEY, { ...airing, announced: true });
+    await this.storage.setAlarm(airing.endsAt);
+    const restarting = airing.rooms.some(({ stopAt }) => stopAt === null || stopAt > airing.endsAt);
+    if (restarting) await this.tell(ENDING_SOON);
+  }
+
+  async tell(message) {
+    try {
+      await this.notify(message);
+    } catch (err) {
+      console.error("Notification : envoi impossible", err?.message);
+    }
   }
 
   async clear() {
