@@ -144,8 +144,8 @@ bouton n'apparaît pas si le hub Cozytouch est illisible) : départ maintenant o
 s'arrêtent pendant l'absence et reprennent leur mode au retour. Elle s'annule d'un
 appui.
 
-**Aérer** (bouton fenêtre, à droite du bandeau) : choisissez 10, 15 ou 20 min. Toutes les
-unités allumées s'arrêtent, puis chacune se rallume seule dans son mode, avec son
+**Aérer** (bouton fenêtre, à droite du bandeau) : choisissez 5, 10, 15 ou 20 min. Toutes
+les unités allumées s'arrêtent, puis chacune se rallume seule dans son mode, avec son
 programme si elle le suivait, même téléphone fermé.
 - Le bandeau affiche « Aération jusqu'à 20:45 » sur tous les téléphones. Touchez-le
   pour **Rallumer maintenant**.

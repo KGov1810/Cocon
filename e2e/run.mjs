@@ -389,7 +389,7 @@ async function airing(browser) {
         "Chambre : se rallumera en chauffage",
         "Salon : restera à l'arrêt",
       ]);
-      assert.deepEqual(await page.locator("#airing .chips button").allInnerTexts(), ["10 min", "15 min", "20 min"]);
+      assert.deepEqual(await page.locator("#airing .chips button").allInnerTexts(), ["5 min", "10 min", "15 min", "20 min"]);
     });
 
     await step("aérer 10 min : l'écran attend Atlantic, puis passe en pause", async () => {

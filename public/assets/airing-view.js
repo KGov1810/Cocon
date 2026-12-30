@@ -3,7 +3,7 @@ import { MODE_LABEL, describeAiring, isRunning } from "./logic.js";
 import { sheetHead } from "./ui.js";
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const DURATIONS_MIN = [10, 15, 20];
+const DURATIONS_MIN = [5, 10, 15, 20];
 
 export function airingText(airing) {
   return describeAiring(airing, Date.now(), TIME_ZONE);
@@ -43,7 +43,7 @@ export function airingView(airing, rooms, { busy, onStart, onRestart, onClose })
         : el("p", { class: "notice" }, "Toutes les pièces sont déjà à l'arrêt."),
       el(
         "div",
-        { class: "chips chips--grid" },
+        { class: "chips" },
         DURATIONS_MIN.map((minutes) => primary(`${minutes} min`, busy || !running.length, () => onStart(minutes))),
       ),
     ],

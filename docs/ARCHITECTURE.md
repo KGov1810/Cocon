@@ -152,7 +152,7 @@ hub refuse cette copie, l'absence reste enregistrée sur le logement : la répon
 | `POST /api/rooms/:id` | Réglages : `mode`, `setpoint`, `fan`, `louver`, `powerful`, `economy`, `program`, `schedule` |
 | `POST /api/absence` | Programmer une absence `{ start, end }` (secondes Unix) |
 | `DELETE /api/absence` | Annuler l'absence |
-| `POST /api/airing` | Aérer `{ minutes }` (10, 15 ou 20) |
+| `POST /api/airing` | Aérer `{ minutes }` (5, 10, 15 ou 20) |
 | `DELETE /api/airing` | Rallumer maintenant |
 
 ## Aération
@@ -163,7 +163,7 @@ Téléphone            Worker                          Minuteur (Durable Object)
    │ ────────────────▶ │ begin : pièces, modes, fin ───▶ │ enregistre, puis pose un réveil
    │                   │ mode 0 sur chaque pièce allumée │
    │ ◀── 200 / 202 ─── │                                 │
-   │                                          … 10, 15 ou 20 min …
+   │                                       … 5, 10, 15 ou 20 min …
    │                                                     │ réveil : relit l'état, rallume,
    │                                                     │ réactive le programme si besoin
 ```
@@ -212,7 +212,7 @@ Téléphone            Worker                          Minuteur (Durable Object)
 - Absence : les dates doivent être des entiers. Le départ ne peut pas être passé
   (5 min de tolérance), le retour doit le suivre d'au moins 15 min et arriver dans
   moins d'un an. Le PUT ne renvoie que les champs modifiables du logement.
-- Aération : la durée doit être 10, 15 ou 20 ; les pièces et leurs modes sont lus chez
+- Aération : la durée doit être 5, 10, 15 ou 20 ; les pièces et leurs modes sont lus chez
   Atlantic, jamais repris du téléphone.
 - Commandes : la pièce doit exister dans le logement et être une pièce climatisée
   (le hub est refusé). Le réglage doit faire partie d'une liste fermée et la valeur

@@ -1,7 +1,7 @@
 import { readKnownState, runCommand } from "./commands.js";
 import { CommandError } from "./errors.js";
 
-const DURATIONS_MIN = [10, 15, 20];
+const DURATIONS_MIN = [5, 10, 15, 20];
 const MINUTE_MS = 60_000;
 const MAX_RETRY_DELAY_MS = 5 * MINUTE_MS;
 const GIVE_UP_AFTER_MS = 120 * MINUTE_MS;
@@ -106,7 +106,7 @@ function planAiring({ rooms, absence }, minutes, now) {
 }
 
 export async function startAiring(client, env, timer, minutes, { now, sleep }) {
-  if (!DURATIONS_MIN.includes(minutes)) throw new CommandError("INVALID_VALUE", "Durée attendue : 10, 15 ou 20 minutes.");
+  if (!DURATIONS_MIN.includes(minutes)) throw new CommandError("INVALID_VALUE", "Durée attendue : 5, 10, 15 ou 20 minutes.");
   const started = now();
   const state = await readKnownState(client, env, now);
   const airing = planAiring(state, minutes, now());
