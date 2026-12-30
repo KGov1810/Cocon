@@ -19,6 +19,7 @@ import { enableSheetDismiss, icon, sheetGrab, sheetStatus } from "./ui.js";
 import { editorView, openEditor, reloadEditor } from "./program-editor.js";
 import { absenceView, newAbsenceForm } from "./absence-view.js";
 import { airingText, airingView } from "./airing-view.js";
+import { createNotificationSetting, syncNotifications } from "./notifications.js";
 import { createRoomView } from "./room-view.js";
 import { settingsView } from "./settings-view.js";
 
@@ -530,6 +531,7 @@ function start(name) {
   $("app").hidden = false;
   $("who").textContent = `Connecté en tant que ${name}.`;
   refresh();
+  syncNotifications().catch(() => {});
   clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     if (!document.hidden) refresh();
@@ -548,7 +550,11 @@ $("open-absence-top").addEventListener("click", openAbsence);
 $("open-airing").append(icon("window"));
 $("open-airing").addEventListener("click", openAiring);
 $("open-more").append(icon("more"));
-$("open-more").addEventListener("click", () => $("more").showModal());
+const loadNotificationSetting = createNotificationSetting($("notifications"));
+$("open-more").addEventListener("click", () => {
+  loadNotificationSetting();
+  $("more").showModal();
+});
 $("more").querySelector("[data-close]").addEventListener("click", () => $("more").close());
 $("refresh").addEventListener("click", refresh);
 $("signout").addEventListener("click", async () => {

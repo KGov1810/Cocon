@@ -154,6 +154,10 @@ programme si elle le suivait, même téléphone fermé.
   l'aération, elle reste à l'arrêt.
 - Si Atlantic ne répond pas au moment du rallumage, le bandeau passe à « Rallumage en
   retard » et Cocon réessaie pendant 2 heures. Au-delà, il faut rallumer à la main.
+- Pour recevoir une notification 2 min avant le rallumage, et une alerte si une pièce ne
+  se rallume pas : menu **…**, puis **Me prévenir avant le rallumage**, sur chaque
+  téléphone. Il faut iOS 16.4 ou plus récent, et ouvrir Cocon depuis son icône sur
+  l'écran d'accueil. Une notification d'essai arrive aussitôt.
 - L'aération ne se lance pas pendant une absence, ni juste avant.
 
 **Pour la deuxième personne** : générez-lui une clé depuis le diagnostic, ajoutez-la

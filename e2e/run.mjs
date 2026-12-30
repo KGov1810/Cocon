@@ -2,8 +2,8 @@
  * Tests dans un vrai navigateur (Chromium), contre le serveur d'essai :
  *   npm run e2e
  *
- * 1. Parcours complet du tableau de bord (gestes, panneaux, absence,
- *    programme, marche/arrêt, clavier, déconnexion).
+ * 1. Parcours complet du tableau de bord (gestes, panneaux, absence, aération,
+ *    notifications, programme, marche/arrêt, clavier, déconnexion).
  * 2. Atlantic qui ne confirme pas : l'écran garde son état jusqu'à la lecture suivante.
  * 3. Mise en page : petit écran, grand écran, animations réduites.
  * 4. Accessibilité (axe-core) sur chaque écran, en clair et en sombre.
@@ -17,6 +17,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { chromium } from "playwright";
 
+import { fakePhone } from "../test/fixtures/phone.js";
 import { ACCESS_KEY, startServer } from "./server.mjs";
 
 const AXE = await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
@@ -261,11 +262,11 @@ async function journey(browser, url) {
     assert.equal(real, wanted);
   });
 
-  await step("menu « … » : actualiser, diagnostic, déconnexion", async () => {
+  await step("menu « … » : notifications, actualiser, diagnostic, déconnexion", async () => {
     await page.click("#open-more");
     await page.waitForSelector("dialog#more[open]");
-    const items = (await page.locator("#more .sheet__body > *").allInnerTexts()).map((t) => t.trim());
-    assert.deepEqual(items, ["Connecté en tant que Essai.", "Actualiser maintenant", "Ouvrir le diagnostic", "Se déconnecter"]);
+    const items = (await page.locator("#more .sheet__body > *").allInnerTexts()).map((t) => t.trim().split("\n")[0]);
+    assert.deepEqual(items, ["Connecté en tant que Essai.", "Me prévenir avant le rallumage", "Actualiser maintenant", "Ouvrir le diagnostic", "Se déconnecter"]);
   });
 
   await step("déconnexion : écran de connexion et barre d'état d'origine", async () => {
@@ -363,7 +364,7 @@ async function programPanel(browser) {
 
 async function airing(browser) {
   console.log("Aération");
-  const server = await startServer({ airingMs: 14_000 });
+  const server = await startServer({ airingMs: 7_000 });
   const page = await openPage(browser);
   const other = await openPage(browser);
   const ribbon = (target, hasText) => target.locator("#ribbon-text", { hasText }).waitFor(CONFIRMED);
@@ -449,6 +450,158 @@ async function airing(browser) {
   } finally {
     await page.context().close();
     await other.context().close();
+    await server.close();
+  }
+}
+
+async function openPhone(browser, phone, before = () => {}) {
+  const page = await openPage(browser);
+  await page.context().grantPermissions(["notifications"]);
+  await page.addInitScript((subscription) => {
+    const KEY = "essai.abonnement";
+    const current = () => ({
+      ...subscription,
+      toJSON: () => subscription,
+      unsubscribe: async () => localStorage.removeItem(KEY),
+    });
+    PushManager.prototype.getSubscription = async () => (localStorage.getItem(KEY) ? current() : null);
+    PushManager.prototype.subscribe = async ({ applicationServerKey }) => {
+      if (!navigator.userActivation.isActive) throw new DOMException("sans appui", "NotAllowedError");
+      localStorage.setItem(KEY, applicationServerKey);
+      return current();
+    };
+  }, phone.subscription);
+  await page.addInitScript(before);
+  return page;
+}
+
+async function notifications() {
+  console.log("Notifications");
+  const browser = await chromium.launch({ channel: "chromium" });
+  const server = await startServer({ airingMs: 7_000 });
+  const phone = await fakePhone();
+  const page = await openPhone(browser, phone);
+  const { received } = server.apple;
+  const toggle = (target = page) => target.locator("#notifications .switch");
+  const openMenu = async (target = page) => {
+    await target.click("#open-more");
+    await target.waitForSelector("dialog#more[open]");
+  };
+  const closeMenu = async () => {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+  };
+  const is = (value, target = page) => target.locator(`#notifications .switch[aria-checked=${value}]:enabled`).waitFor(CONFIRMED);
+  const read = async (request) => (await phone.decrypt(request.body)).notification;
+  try {
+    await signIn(page, server.url);
+
+    await step("rien n'est activé ni envoyé sans votre appui", async () => {
+      await openMenu();
+      await is(false);
+      assert.match(await text(page, "#notifications .option__help"), /^2 min avant la fin d'une aération/);
+      assert.equal(received.length, 0);
+    });
+
+    await step("Apple refuse l'essai : l'écran le dit et le réglage reste coupé", async () => {
+      server.apple.status = 403;
+      await toggle().click();
+      await is(false);
+      assert.match(await text(page, "#notifications [role=alert]"), /code 403/);
+      server.apple.status = 201;
+      received.length = 0;
+    });
+
+    await step("activer : une notification d'essai arrive, le réglage s'allume", async () => {
+      await toggle().click();
+      await is(true);
+      assert.equal(received.length, 1);
+      assert.equal((await read(received[0])).title, "Notifications activées");
+      assert.ok(await page.isHidden("#notifications [role=alert]"));
+      await closeMenu();
+    });
+
+    await step("l'appli rouverte garde le réglage, sans nouvel essai", async () => {
+      await page.reload();
+      await page.waitForSelector("#dial:not([hidden])");
+      await openMenu();
+      await is(true);
+      assert.equal(received.length, 1);
+      await closeMenu();
+    });
+
+    await step("aération : le téléphone est prévenu avant que la pièce ne se rallume", async () => {
+      await page.click("#open-airing");
+      await page.locator("#airing button", { hasText: "10 min" }).click();
+      await waitConfirmed(page);
+      const deadline = Date.now() + 12_000;
+      while (received.length < 2 && Date.now() < deadline) await page.waitForTimeout(100);
+      const notice = await read(received[1]);
+      assert.equal(notice.title, "Fin de l'aération dans 2 min");
+      assert.equal(notice.navigate, `${server.url}/`);
+      const during = await page.evaluate(async () => (await (await fetch("/api/state")).json()).airing);
+      assert.equal(during.rooms.length, 1, "la pièce est encore en pause");
+      await page.waitForTimeout(11_000);
+      const after = await page.evaluate(async () => (await (await fetch("/api/state")).json()).airing);
+      assert.equal(after, null, "la pièce s'est rallumée");
+      assert.equal(received.length, 2);
+    });
+
+    await step("le script de fond affiche la notification reçue", async () => {
+      const cdp = await page.context().newCDPSession(page);
+      const registration = new Promise((resolve) =>
+        cdp.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => registrations[0] && resolve(registrations[0].registrationId)),
+      );
+      await cdp.send("ServiceWorker.enable");
+      await cdp.send("ServiceWorker.deliverPushMessage", {
+        origin: server.url,
+        registrationId: await registration,
+        data: JSON.stringify(await phone.decrypt(received[1].body)),
+      });
+      await page.waitForTimeout(500);
+      const shownTitles = await page.evaluate(async () =>
+        (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [n.title, n.body]),
+      );
+      assert.deepEqual(shownTitles, [["Fin de l'aération dans 2 min", "Fermez les fenêtres : la pompe à chaleur va redémarrer."]]);
+    });
+
+    await step("couper le réglage efface l'adresse du téléphone", async () => {
+      await openMenu();
+      await is(true);
+      await toggle().click();
+      await is(false);
+      assert.deepEqual(await server.notifier.devices(), []);
+    });
+
+    await step("se déconnecter efface aussi l'adresse", async () => {
+      await toggle().click();
+      await is(true);
+      assert.equal((await server.notifier.devices()).length, 1);
+      await page.click("#signout");
+      await page.waitForSelector("#access-key");
+      assert.deepEqual(await server.notifier.devices(), []);
+    });
+
+    await step("notifications refusées ou impossibles : l'écran explique quoi faire", async () => {
+      const cases = [
+        [() => Object.defineProperty(Notification, "permission", { get: () => "denied" }), /Réglages › Notifications/],
+        [() => delete window.PushManager, /icône sur l'écran d'accueil/],
+      ];
+      for (const [before, expected] of cases) {
+        const other = await openPhone(browser, phone, before);
+        await signIn(other, server.url);
+        await openMenu(other);
+        await other.locator("#notifications .option__help", { hasText: expected }).waitFor(CONFIRMED);
+        assert.ok(await toggle(other).isDisabled());
+        assert.deepEqual(other.errors, []);
+        await other.context().close();
+      }
+    });
+
+    await step("aucune erreur dans la console", async () =>
+      assert.deepEqual(page.errors.filter((message) => !message.includes("502")), []));
+  } finally {
+    await browser.close();
     await server.close();
   }
 }
@@ -566,6 +719,7 @@ try {
   await journey(browser, server.url);
   await programPanel(browser);
   await airing(browser);
+  await notifications();
   await silentAtlantic(browser);
   await layouts(browser, server.url);
   await accessibility(browser, server.url);

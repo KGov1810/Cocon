@@ -6,6 +6,7 @@
  */
 
 import { api, el } from "./api.js";
+import { forgetPhone } from "./notifications.js";
 
 /**
  * @param {object} options
@@ -70,6 +71,7 @@ export function createSignin({ subtitle, extra, onSignedIn }) {
 }
 
 /** Ferme la session côté relais (efface le cookie). */
-export function signOut() {
+export async function signOut() {
+  await forgetPhone();
   return api("DELETE", "/api/session");
 }
