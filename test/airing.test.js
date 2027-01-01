@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 
-import { AiringTimer, restartRooms } from "../src/airing.js";
+import { AiringTimer, restartRooms, stopRooms } from "../src/airing.js";
 import { createAtlanticClient, resetTokenCache } from "../src/atlantic.js";
 import { resetSetupCache } from "../src/commands.js";
 import { Notifier } from "../src/push.js";
@@ -20,7 +20,7 @@ const MODE = 7;
 const PROGRAM = 184;
 
 function fakeAtlantic(setup) {
-  const cloud = { setup, writes: [], refused: new Set(), silent: new Set(), down: false, frozen: false };
+  const cloud = { setup, writes: [], refused: new Set(), silent: new Set(), down: false, frozen: false, writeStatus: null };
   const finished = new Map();
   const find = (id, cap) => setup.devices.find((d) => d.deviceId === id).capabilities.find((c) => c.capabilityId === cap);
   const reply = (status, body) => new Response(JSON.stringify(body), { status });
@@ -36,6 +36,7 @@ function fakeAtlantic(setup) {
     if (pathname === "/magellan/cozytouch/setupviewv2") return reply(200, [structuredClone(setup)]);
     if (pathname === "/magellan/executions/writecapability") {
       const { deviceId, capabilityId, value } = JSON.parse(init.body);
+      if (cloud.writeStatus) return reply(cloud.writeStatus, {});
       cloud.writes.push([deviceId, capabilityId, value]);
       if (cloud.refused.has(deviceId)) return reply(400, {});
       const id = 500 + cloud.writes.length;
@@ -68,6 +69,7 @@ function house(overrides = {}) {
   const timer = new AiringTimer(storage, {
     now,
     notify: async (message) => void notices.push({ title: message.title, at: clock }),
+    stop: (rooms, stillWaiting) => stopRooms(createAtlanticClient(env, deps), env, rooms, { now, sleep, stillWaiting }),
     restart: (rooms) => restartRooms(createAtlanticClient(env, deps), env, rooms, { now, sleep }),
   });
   const apple = { status: 201, received: [] };
@@ -118,7 +120,7 @@ function house(overrides = {}) {
     },
     async ring() {
       const airing = await timer.read();
-      if (airing && storage.alarmAt < airing.endsAt) await this.wake();
+      while (airing && storage.alarmAt < airing.endsAt) await this.wake();
       await this.wake();
     },
   };
@@ -275,14 +277,18 @@ describe("aération : rallumer maintenant", () => {
     ]);
   });
 
-  it("garde le réveil si Atlantic est en panne", async () => {
+  it("retient la demande si Atlantic est en panne, et réessaie une minute plus tard", async () => {
     const home = house();
-    await home.air();
-    const planned = home.storage.alarmAt;
+    await home.air(20);
     home.cloud.down = true;
     const res = await home.restartNow();
-    assert.equal(res.status, 502);
-    assert.equal(home.storage.alarmAt, planned);
+    assert.equal(res.status, 202);
+    assert.equal(res.body.airing.late, true);
+    assert.ok(home.storage.alarmAt - home.now() <= MINUTE);
+    home.cloud.down = false;
+    await home.wake();
+    assert.deepEqual(modes(home), ["4", "3"]);
+    assert.equal((await home.state()).airing, null);
   });
 
   it("réessaie seul la pièce qui n'a pas confirmé", async () => {
@@ -502,6 +508,163 @@ describe("notifications : réglage de chaque téléphone", () => {
   });
 });
 
+describe("aération : ordre d'arrêt qui n'aboutit pas", () => {
+  const failures = {
+    "Atlantic saturé (429)": [(cloud) => (cloud.writeStatus = 429), (cloud) => (cloud.writeStatus = null)],
+    "ordre accepté mais jamais exécuté": [(cloud) => cloud.silent.add(CHAMBRE).add(SALON), (cloud) => cloud.silent.clear()],
+  };
+
+  for (const [name, [breakIt, repair]] of Object.entries(failures)) {
+    it(`${name} : ne dit pas que les pièces sont en pause, réessaie et y arrive`, async () => {
+      const home = house();
+      breakIt(home.cloud);
+      const started = await home.air(10);
+      assert.equal(started.status, 202);
+      assert.deepEqual(started.body.airing.waiting, [CHAMBRE, SALON]);
+      assert.deepEqual((await home.state()).airing.waiting, [CHAMBRE, SALON]);
+      assert.deepEqual(modes(home), ["4", "3"]);
+
+      repair(home.cloud);
+      const asked = home.now();
+      await home.wake();
+      assert.ok(home.now() - asked <= 45_000, "nouvel essai rapide");
+      assert.deepEqual(modes(home), ["0", "0"]);
+      const { airing } = await home.state();
+      assert.deepEqual(airing.waiting, []);
+      assert.equal(home.storage.alarmAt, airing.endsAt - 2 * MINUTE);
+      await home.ring();
+      assert.deepEqual(modes(home), ["4", "3"]);
+      assert.deepEqual(home.notices.map((n) => n.title), ["Fin de l'aération dans 2 min"]);
+    });
+  }
+
+  it("renonce après trois essais, alerte une fois, et ne touche à rien à la fin", async () => {
+    const home = house();
+    home.cloud.silent.add(CHAMBRE).add(SALON);
+    const { endsAt } = (await home.air(5)).body.airing;
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal((await home.state()).airing.stuck, false);
+      await home.wake();
+    }
+    const { airing } = await home.state();
+    assert.equal(airing.stuck, true);
+    assert.deepEqual(airing.waiting, [CHAMBRE, SALON]);
+    assert.deepEqual(home.notices.map((n) => n.title), ["Arrêt impossible"]);
+    assert.ok(endsAt - home.now() > 2 * MINUTE, "fini avant l'annonce");
+    home.cloud.writes.length = 0;
+    await home.ring();
+    assert.deepEqual(home.cloud.writes, []);
+    assert.equal((await home.state()).airing, null);
+  });
+
+  it("une seule pièce récalcitrante : l'autre est en pause et se rallume", async () => {
+    const home = house();
+    home.cloud.silent.add(SALON);
+    const res = await home.air(10);
+    assert.deepEqual(res.body.airing.waiting, [SALON]);
+    await home.ring();
+    assert.deepEqual(modes(home), ["4", "3"]);
+    assert.equal((await home.state()).airing, null);
+  });
+
+  it("laisse relancer une aération dont les pièces tournent encore", async () => {
+    const home = house();
+    home.cloud.writeStatus = 429;
+    await home.air(10);
+    home.cloud.writeStatus = null;
+    const again = await home.air(10);
+    assert.equal(again.status, 200);
+    assert.deepEqual(again.body.airing.waiting, []);
+    assert.deepEqual(modes(home), ["0", "0"]);
+  });
+
+  it("laisse annuler une aération dont les pièces tournent encore", async () => {
+    const home = house();
+    home.cloud.writeStatus = 429;
+    await home.air(10);
+    assert.equal((await home.restartNow()).status, 202);
+    await home.wake();
+    assert.equal((await home.state()).airing, null);
+    assert.deepEqual(modes(home), ["4", "3"]);
+  });
+
+  it("reprendre en main la pièce en attente n'avance pas l'annonce", async () => {
+    const home = house();
+    home.cloud.silent.add(SALON);
+    const { endsAt } = (await home.air(10)).body.airing;
+    home.cloud.silent.clear();
+    await home.command(SALON, "mode", "cool");
+    while (!home.notices.length) await home.wake();
+    assert.equal(home.notices[0].at, endsAt - 2 * MINUTE);
+  });
+
+  it("ne renvoie pas l'ordre quand l'arrêt est simplement arrivé en retard", async () => {
+    const home = house({ salon: {} });
+    home.cloud.silent.add(CHAMBRE);
+    await home.air(10);
+    home.cloud.set(CHAMBRE, MODE, "0");
+    home.cloud.writes.length = 0;
+    await home.wake();
+    assert.deepEqual(home.cloud.writes, []);
+    assert.deepEqual((await home.state()).airing.waiting, []);
+  });
+
+  it("s'efface si toutes les pièces sont reprises en main pendant le nouvel essai", async () => {
+    const home = house({ salon: {} });
+    home.cloud.silent.add(CHAMBRE);
+    await home.air(10);
+    home.cloud.silent.clear();
+    const { stop } = home.timer;
+    home.timer.stop = async (rooms, stillWaiting) => {
+      await home.command(CHAMBRE, "mode", "heat");
+      return stop(rooms, stillWaiting);
+    };
+    await home.wake();
+    assert.equal((await home.state()).airing, null);
+    assert.equal(home.storage.alarmAt, null);
+    assert.deepEqual(modes(home), ["4", "0"]);
+  });
+
+  it("n'éteint pas une pièce rallumée pendant le nouvel essai d'arrêt", async () => {
+    const home = house();
+    home.cloud.silent.add(CHAMBRE).add(SALON);
+    await home.air(10);
+    home.cloud.silent.clear();
+    const { stop } = home.timer;
+    home.timer.stop = async (rooms, stillWaiting) => {
+      await home.command(CHAMBRE, "mode", "heat");
+      return stop(rooms, stillWaiting);
+    };
+    await home.wake();
+    assert.deepEqual(modes(home), ["4", "0"]);
+  });
+
+  it("serveurs d'Atlantic en erreur (500) : rien n'est noté, et le message le dit", async () => {
+    const home = house();
+    home.cloud.writeStatus = 500;
+    const res = await home.air();
+    assert.equal(res.status, 502);
+    assert.match(res.body.error.message, /serveurs d'Atlantic.*HTTP 500.*télécommande/);
+    assert.equal((await home.state()).airing, null);
+    assert.equal(home.storage.alarmAt, null);
+    const command = await home.command(CHAMBRE, "mode", "off");
+    assert.match(command.body.error.message, /serveurs d'Atlantic.*HTTP 500.*télécommande/);
+  });
+
+  it("termine normalement une aération lancée avant la mise à jour", async () => {
+    const home = house();
+    const { endsAt } = (await home.air(10)).body.airing;
+    const airing = await home.timer.read();
+    const rooms = airing.rooms.map(({ stopped, ...room }) => room);
+    await home.storage.put("airing", { endsAt, rooms, attempts: 0, announced: false });
+    home.cloud.writes.length = 0;
+    assert.deepEqual((await home.state()).airing.waiting, []);
+    await home.ring();
+    assert.deepEqual(modes(home), ["4", "3"]);
+    assert.ok(!home.cloud.writes.some(([, , value]) => value === "0"));
+  });
+});
+
 describe("aération : départ refusé ou incertain", () => {
   for (const minutes of [undefined, 0, 4, 25, "10", 10.5]) {
     it(`refuse la durée ${JSON.stringify(minutes)}`, async () => {
@@ -521,15 +684,21 @@ describe("aération : départ refusé ou incertain", () => {
     assert.equal(home.storage.alarmAt, null);
   });
 
-  it("refuse une deuxième aération et garde la première", async () => {
+  it("accepte une nouvelle demande : la dernière durée compte, la pièce déjà en pause garde son mode", async () => {
     const home = house();
-    await home.air(15);
-    const planned = home.storage.alarmAt;
+    await home.air(5);
     home.cloud.set(CHAMBRE, MODE, "4");
     resetSetupCache();
-    const res = await home.air(10);
-    assert.equal(res.status, 422);
-    assert.equal(home.storage.alarmAt, planned);
+    const res = await home.air(20);
+    assert.equal(res.status, 200);
+    assert.ok(res.body.airing.endsAt - home.now() > 19 * MINUTE);
+    assert.deepEqual(res.body.airing.rooms, [
+      { id: SALON, mode: "cool" },
+      { id: CHAMBRE, mode: "heat" },
+    ]);
+    assert.deepEqual(modes(home), ["0", "0"]);
+    await home.ring();
+    assert.deepEqual(modes(home), ["4", "3"]);
   });
 
   it("refuse pendant une absence, ou juste avant", async () => {

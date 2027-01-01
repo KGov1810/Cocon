@@ -152,6 +152,10 @@ programme si elle le suivait, même téléphone fermé.
 - Une pièce déjà à l'arrêt le reste. Si vous changez le mode d'une pièce pendant
   l'aération, votre choix est gardé. Si son programme prévoit un arrêt pendant
   l'aération, elle reste à l'arrêt.
+- Tant qu'Atlantic n'a pas confirmé l'arrêt, le bandeau affiche « Arrêt en cours pour
+  aérer… » et Cocon réessaie, trois fois au plus. S'il n'y arrive pas, le bandeau passe à
+  « Une pièce ne s'arrête pas » : éteignez-la avec la télécommande. **Annuler l'aération**
+  reste toujours possible.
 - Si Atlantic ne répond pas au moment du rallumage, le bandeau passe à « Rallumage en
   retard » et Cocon réessaie pendant 2 heures. Au-delà, il faut rallumer à la main.
 - Pour recevoir une notification 2 min avant le rallumage, et une alerte si une pièce ne

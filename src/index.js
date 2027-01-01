@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { AiringTimer, restartRooms } from "./airing.js";
+import { AiringTimer, restartRooms, stopRooms } from "./airing.js";
 import { createAtlanticClient } from "./atlantic.js";
 import { parseAccessKeys } from "./auth.js";
 import { Notifier } from "./push.js";
@@ -15,6 +15,8 @@ export class Airing extends DurableObject {
 
   timer = new AiringTimer(this.ctx.storage, {
     notify: (message) => this.notifier.send(message),
+    stop: (rooms, stillWaiting) =>
+      stopRooms(createAtlanticClient(this.env), this.env, rooms, { now: Date.now, sleep, stillWaiting }),
     restart: (rooms) => restartRooms(createAtlanticClient(this.env), this.env, rooms, { now: Date.now, sleep }),
   });
 
@@ -24,6 +26,10 @@ export class Airing extends DurableObject {
 
   begin(airing) {
     return this.timer.begin(airing);
+  }
+
+  confirmStopped(roomIds) {
+    return this.timer.confirmStopped(roomIds);
   }
 
   release(roomIds) {

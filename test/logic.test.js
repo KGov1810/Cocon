@@ -235,12 +235,17 @@ describe("absence : affichage", () => {
 
 describe("aération : affichage", () => {
   const endsAt = Date.UTC(2026, 11, 28, 19, 45);
-  const airing = { endsAt, late: false, rooms: [{ id: 1, mode: "heat" }] };
+  const airing = { endsAt, late: false, waiting: [], stuck: false, rooms: [{ id: 1, mode: "heat" }] };
   const line = (value, now) => describeAiring(value, now, "Europe/Paris");
 
   it("donne l'heure de fin, puis dit que les pièces se rallument", () => {
     assert.equal(line(airing, endsAt - 1), "Aération jusqu'à 20:45");
     assert.equal(line(airing, endsAt), "Fin de l'aération, rallumage…");
+  });
+
+  it("n'annonce pas l'aération tant qu'une pièce tourne encore", () => {
+    assert.equal(line({ ...airing, waiting: [1] }, endsAt - 60_000), "Arrêt en cours pour aérer…");
+    assert.equal(line({ ...airing, waiting: [1], stuck: true }, endsAt - 60_000), "Une pièce ne s'arrête pas");
   });
 
   it("signale un rallumage en retard", () => {

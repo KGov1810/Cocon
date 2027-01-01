@@ -184,6 +184,8 @@ export function describeAiring(airing, now, timeZone) {
   if (!airing) return null;
   if (airing.late) return "Rallumage en retard";
   if (now >= airing.endsAt) return "Fin de l'aération, rallumage…";
+  if (airing.stuck) return "Une pièce ne s'arrête pas";
+  if (airing.waiting.length) return "Arrêt en cours pour aérer…";
   const time = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone });
   return `Aération jusqu'à ${time.format(airing.endsAt)}`;
 }

@@ -22,7 +22,7 @@ import { extname, join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { AiringTimer, restartRooms } from "../src/airing.js";
+import { AiringTimer, restartRooms, stopRooms } from "../src/airing.js";
 import { createAtlanticClient, resetTokenCache } from "../src/atlantic.js";
 import { resetSetupCache } from "../src/commands.js";
 import { Notifier } from "../src/push.js";
@@ -51,7 +51,7 @@ const ENV = {
 };
 
 /** Faux cloud Atlantic, sous forme de fonction fetch. */
-function fakeAtlantic({ silent = false } = {}) {
+function fakeAtlantic({ silent = false } = {}, atlantic = {}) {
   const setup = makeSetup();
   const executions = new Map();
   let nextExecution = 7000;
@@ -86,6 +86,7 @@ function fakeAtlantic({ silent = false } = {}) {
     }
 
     if (pathname === "/magellan/executions/writecapability") {
+      if (atlantic.writeStatus) return reply(atlantic.writeStatus, {});
       const { deviceId, capabilityId, value } = JSON.parse(init.body);
       const id = ++nextExecution;
       executions.set(id, Date.now());
@@ -134,16 +135,24 @@ async function serveFile(pathname, headers) {
 /**
  * Démarre le serveur sur un port libre, avec un faux cloud neuf.
  * @param {{ silent?: boolean, airingMs?: number }} [options] silent : Atlantic ne confirme jamais ; airingMs : durée réelle entre deux réveils du minuteur
- * @returns {Promise<{ url: string, apple: object, notifier: object, close: () => Promise<void> }>}
+ * @returns {Promise<{ url: string, atlantic: object, apple: object, notifier: object, close: () => Promise<void> }>}
  */
 export async function startServer(options = {}) {
   resetTokenCache();
   resetSetupCache();
-  const fetchImpl = fakeAtlantic(options);
+  const atlantic = { writeStatus: null };
+  const fetchImpl = fakeAtlantic(options, atlantic);
   let alarm = null;
+  let skippedMs = 0;
+  const now = () => Date.now() + skippedMs;
   const storage = memoryStorage((at) => {
     clearTimeout(alarm);
-    if (at !== null) alarm = setTimeout(() => timer.alarm(), options.airingMs ?? at - Date.now());
+    if (at === null) return;
+    const ring = () => {
+      skippedMs += Math.max(0, at - now());
+      timer.alarm();
+    };
+    alarm = setTimeout(ring, options.airingMs ?? at - now());
   });
   const apple = { status: 201, received: [] };
   const notifier = new Notifier(storage, {
@@ -154,8 +163,11 @@ export async function startServer(options = {}) {
     },
   });
   const timer = new AiringTimer(storage, {
+    now,
     notify: (message) => notifier.send(message),
-    restart: (rooms) => restartRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now: Date.now, sleep }),
+    stop: (rooms, stillWaiting) =>
+      stopRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now, sleep, stillWaiting }),
+    restart: (rooms) => restartRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now, sleep }),
   });
   const env = { ...ENV, AIRING: airingBinding(timer, notifier) };
   const headers = await readHeaders();
@@ -169,7 +181,7 @@ export async function startServer(options = {}) {
       duplex: "half",
     });
     const response = url.pathname.startsWith("/api/")
-      ? await handleApi(request, env, { fetchImpl })
+      ? await handleApi(request, env, { fetchImpl, now })
       : await serveFile(url.pathname, headers);
     const out = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
@@ -181,6 +193,7 @@ export async function startServer(options = {}) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     url: `http://localhost:${server.address().port}`,
+    atlantic,
     apple,
     notifier,
     close: () => {

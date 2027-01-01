@@ -449,7 +449,8 @@ async function sendAiring(minutes) {
   const ids = state.view.map((room) => room.id);
   const restarting = minutes === null ? state.airing.rooms : [];
   const report = (kind, text) => ids.forEach((id) => setStatus(id, kind, text));
-  for (const id of ids) state.busy.set(id, minutes === null ? "Rallumage demandé" : `Aération de ${minutes} min demandée`);
+  const ending = state.airing?.waiting.length ? "Annulation demandée" : "Rallumage demandé";
+  for (const id of ids) state.busy.set(id, minutes === null ? ending : `Aération de ${minutes} min demandée`);
   report("sending", WAITING_TEXT);
   airingDialog.close();
   render();
@@ -461,7 +462,10 @@ async function sendAiring(minutes) {
       if (confirmed) setOptimistic(id, { mode });
       else dropOptimistic(id, { mode });
     }
-    if (minutes !== null && confirmed) for (const { id } of result.airing.rooms) setOptimistic(id, { mode: "off" });
+    if (minutes !== null) {
+      const stopped = result.airing.rooms.filter(({ id }) => !result.airing.waiting.includes(id));
+      for (const { id } of stopped) setOptimistic(id, { mode: "off" });
+    }
     report(confirmed ? "ok" : "pending", describeOutcome(result));
     setTimeout(refresh, confirmed ? 1500 : 8000);
   } catch (err) {

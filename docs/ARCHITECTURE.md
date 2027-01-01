@@ -180,12 +180,19 @@ Téléphone            Worker                          Minuteur (Durable Object)
   survit à un redémarrage et il est livré au moins une fois. Le mode Absence
   d'Atlantic ne convient pas : 15 min au moins, et sa reprise n'est pas encore
   confirmée sur les unités.
+- **Arrêt vérifié** : une pièce n'est « en pause » qu'une fois son arrêt confirmé
+  (`stopped`). Sinon (Atlantic saturé, ordre accepté mais pas exécuté), le minuteur se
+  réveille toutes les 30 s pour renvoyer l'ordre, trois fois au plus, puis alerte. Un
+  refus net ou une erreur 5xx retire la pièce aussitôt et s'affiche.
+- **Nouvelle demande pendant une aération** : elle est acceptée et sa durée remplace
+  l'ancienne. Les pièces déjà en pause gardent le mode retenu au départ.
 - **Au réveil**, une pièce n'est rallumée que si elle est encore à l'arrêt : un mode
   choisi entre-temps à la télécommande est gardé. Un mode choisi dans Cocon retire la
   pièce de l'aération. Une pièce dont le programme prévoyait un arrêt pendant la pause
   reste à l'arrêt.
 - **« Rallumer maintenant »** écrit toujours le mode, sans se fier à la vue d'Atlantic :
-  juste après l'arrêt, elle peut encore montrer les pièces allumées.
+  juste après l'arrêt, elle peut encore montrer les pièces allumées. Si Atlantic ne
+  répond pas, la demande est retenue et réessayée une minute plus tard.
 - **Échecs** : une pièce non confirmée est réessayée après 1, 2, 3, 4 puis 5 min, et
   toutes les 5 min ensuite, pendant 2 h. Les autres ne sont pas rejouées.
 - **Notifications** : le minuteur a deux réveils, l'annonce puis le rallumage. Le second

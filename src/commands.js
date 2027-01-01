@@ -136,7 +136,12 @@ async function send(run, roomId, { capabilityId, value }) {
   run.trace.writes += 1;
   run.trace.sendMs += run.now() - started;
   if (!executionId) {
-    throw new CommandError("COMMAND_REFUSED", `Atlantic a refusé la commande (HTTP ${status}).`);
+    throw new CommandError(
+      "COMMAND_REFUSED",
+      status >= 500
+        ? `Les serveurs d'Atlantic ont une erreur (HTTP ${status}). Réessayez plus tard, ou utilisez la télécommande.`
+        : `Atlantic a refusé la commande (HTTP ${status}).`,
+    );
   }
   return executionId;
 }

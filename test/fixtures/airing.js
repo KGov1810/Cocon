@@ -33,4 +33,4 @@ export function airingBinding(timer, notifier) {
   return { getByName: () => timer };
 }
 
-export const idleAiring = () => airingBinding(new AiringTimer(memoryStorage(), { restart: async () => [], notify: async () => {} }));
+export const idleAiring = () => airingBinding(new AiringTimer(memoryStorage(), { stop: async () => [], restart: async () => [], notify: async () => {} }));

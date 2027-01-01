@@ -414,7 +414,7 @@ async function airing(browser) {
     });
 
     await step("à l'heure dite, la pièce se rallume sans aucune action", async () => {
-      await page.waitForTimeout(12_000);
+      await page.waitForTimeout(17_000);
       await reload(page);
       await mode(page, "heat");
       await ribbon(page, /^Programme/);
@@ -450,6 +450,86 @@ async function airing(browser) {
   } finally {
     await page.context().close();
     await other.context().close();
+    await server.close();
+  }
+}
+
+async function airingTrouble(browser) {
+  console.log("Aération quand Atlantic ne suit pas");
+  const server = await startServer({ airingMs: 4_000 });
+  const page = await openPage(browser);
+  const ribbon = (hasText) => page.locator("#ribbon-text", { hasText }).waitFor(CONFIRMED);
+  const reload = async () => {
+    await page.click("#open-more");
+    await page.click("#refresh");
+    await page.keyboard.press("Escape");
+  };
+  const air = async () => {
+    await page.click("#open-airing");
+    await page.locator("#airing button", { hasText: "10 min" }).click();
+  };
+  try {
+    await signIn(page, server.url);
+
+    await step("Atlantic saturé : l'écran dit que l'unité tourne encore", async () => {
+      server.atlantic.writeStatus = 429;
+      await air();
+      await ribbon("Arrêt en cours pour aérer…");
+      assert.equal(await page.getAttribute("#app", "data-mode"), "heat");
+      await page.click("#ribbon");
+      await page.waitForSelector("dialog#airing[open]");
+      assert.match(await text(page, "#airing .group__help"), /pas encore confirmé l'arrêt : Chambre/);
+      assert.equal(await page.locator("#airing li").count(), 0, "aucune pièce n'est encore en pause");
+      assert.ok(await page.isVisible("#airing button:has-text(\"Annuler l'aération\")"));
+      await page.keyboard.press("Escape");
+    });
+
+    await step("Atlantic répond de nouveau : Cocon arrête l'unité tout seul", async () => {
+      server.atlantic.writeStatus = null;
+      await page.waitForTimeout(6000);
+      await reload();
+      await ribbon(/^Aération jusqu'à/);
+      await page.waitForTimeout(1500);
+      await reload();
+      await page.waitForFunction(() => document.getElementById("app").dataset.mode === "off", null, CONFIRMED);
+    });
+
+    await step("puis la pièce se rallume comme prévu", async () => {
+      await page.waitForTimeout(12_000);
+      await reload();
+      await page.waitForFunction(() => document.getElementById("app").dataset.mode === "heat", null, CONFIRMED);
+      await ribbon(/^Programme/);
+    });
+
+    await step("unité qui ne s'arrête pas : l'écran le dit, et l'aération s'annule", async () => {
+      server.atlantic.writeStatus = 429;
+      await air();
+      await ribbon("Arrêt en cours pour aérer…");
+      await page.waitForTimeout(14_000);
+      await reload();
+      await ribbon("Une pièce ne s'arrête pas");
+      await page.click("#ribbon");
+      assert.match(await text(page, "#airing .group__help"), /Toujours en marche.*Chambre.*télécommande/);
+      server.atlantic.writeStatus = null;
+      await page.locator("#airing button", { hasText: "Annuler l'aération" }).click();
+      await waitConfirmed(page);
+      await ribbon(/^Programme/);
+      assert.ok(await page.isVisible("#open-airing"));
+    });
+
+    await step("serveurs d'Atlantic en erreur : rien n'est annoncé, le message est clair", async () => {
+      server.atlantic.writeStatus = 500;
+      await air();
+      await page.locator("#send-line", { hasText: /serveurs d'Atlantic.*HTTP 500/ }).waitFor(CONFIRMED);
+      assert.match(await page.textContent("#ribbon-text"), /^Programme/);
+      assert.ok(await page.isVisible("#open-airing"));
+      assert.equal(await page.getAttribute("#app", "data-mode"), "heat");
+    });
+
+    await step("aucune erreur dans la console", async () =>
+      assert.deepEqual(page.errors.filter((message) => !message.includes("502")), []));
+  } finally {
+    await page.context().close();
     await server.close();
   }
 }
@@ -719,6 +799,7 @@ try {
   await journey(browser, server.url);
   await programPanel(browser);
   await airing(browser);
+  await airingTrouble(browser);
   await notifications();
   await silentAtlantic(browser);
   await layouts(browser, server.url);

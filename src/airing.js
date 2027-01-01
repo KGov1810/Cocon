@@ -1,3 +1,4 @@
+import { AtlanticError } from "./atlantic.js";
 import { readKnownState, runCommand } from "./commands.js";
 import { CommandError } from "./errors.js";
 
@@ -7,12 +8,19 @@ const MAX_RETRY_DELAY_MS = 5 * MINUTE_MS;
 const GIVE_UP_AFTER_MS = 120 * MINUTE_MS;
 const NOTICE_BEFORE_MS = 2 * MINUTE_MS;
 const FAILURES_BEFORE_ALERT = 2;
+const STOP_RETRY_MS = 30_000;
+const MAX_STOP_TRIES = 3;
 const STORAGE_KEY = "airing";
 
 const ENDING_SOON = {
   title: "Fin de l'aération dans 2 min",
   body: "Fermez les fenêtres : la pompe à chaleur va redémarrer.",
   ttl: 120,
+};
+const STOP_FAILED = {
+  title: "Arrêt impossible",
+  body: "Une pièce ne s'est pas arrêtée pour l'aération. Éteignez-la avec la télécommande.",
+  ttl: 600,
 };
 const RESTART_LATE = {
   title: "Rallumage en retard",
@@ -25,9 +33,13 @@ const RESTART_ABANDONED = {
   ttl: 12 * 3600,
 };
 
+const waitingRooms = (airing) => airing.rooms.filter((room) => room.stopped === false);
+const canRetryStop = (airing) => waitingRooms(airing).length > 0 && airing.stopTries < MAX_STOP_TRIES;
+
 export class AiringTimer {
-  constructor(storage, { restart, notify, now = Date.now }) {
+  constructor(storage, { stop, restart, notify, now = Date.now }) {
     this.storage = storage;
+    this.stop = stop;
     this.restart = restart;
     this.notify = notify;
     this.now = now;
@@ -38,10 +50,29 @@ export class AiringTimer {
   }
 
   async begin({ endsAt, rooms }) {
-    if (await this.read()) return false;
-    await this.storage.put(STORAGE_KEY, { endsAt, rooms, attempts: 0, announced: false });
-    await this.storage.setAlarm(endsAt - NOTICE_BEFORE_MS);
-    return true;
+    const ids = rooms.map((room) => room.id);
+    const paused = ((await this.read())?.rooms ?? []).filter((room) => !ids.includes(room.id));
+    const stopping = rooms.map((room) => ({ ...room, stopped: false }));
+    await this.schedule({ endsAt, rooms: [...paused, ...stopping], attempts: 0, stopTries: 0, announced: false });
+  }
+
+  async schedule(airing) {
+    const notice = airing.announced ? airing.endsAt : airing.endsAt - NOTICE_BEFORE_MS;
+    await this.storage.put(STORAGE_KEY, airing);
+    await this.storage.setAlarm(canRetryStop(airing) ? this.now() + STOP_RETRY_MS : notice);
+    return airing;
+  }
+
+  async confirmStopped(roomIds) {
+    const airing = await this.read();
+    if (!airing) return null;
+    const rooms = airing.rooms.map((room) => (roomIds.includes(room.id) ? { ...room, stopped: true } : room));
+    return this.schedule({ ...airing, rooms });
+  }
+
+  async waitingIds() {
+    const airing = await this.read();
+    return airing && this.now() < airing.endsAt ? waitingRooms(airing).map((room) => room.id) : [];
   }
 
   async release(roomIds) {
@@ -82,7 +113,10 @@ export class AiringTimer {
   async alarm() {
     const airing = await this.read();
     if (!airing) return;
-    if (!airing.announced && this.now() < airing.endsAt) return this.announce(airing);
+    if (this.now() < airing.endsAt) {
+      if (canRetryStop(airing)) return this.retryStop(airing);
+      if (!airing.announced) return this.announce(airing);
+    }
     let restarted = [];
     try {
       restarted = await this.restart(airing.rooms);
@@ -93,9 +127,24 @@ export class AiringTimer {
     await this.finish(restarted);
   }
 
+  async retryStop(airing) {
+    let stopped = [];
+    try {
+      stopped = await this.stop(waitingRooms(airing), () => this.waitingIds());
+    } catch (err) {
+      console.error("Aération : arrêt impossible", err?.code, err?.message);
+    }
+    const latest = await this.confirmStopped(stopped);
+    if (!latest) return;
+    const tried = await this.schedule({ ...latest, stopTries: latest.stopTries + 1 });
+    const waiting = waitingRooms(tried).length;
+    console.log("Aération : nouvel essai d'arrêt", tried.stopTries, waiting ? `${waiting} en attente` : "réussi");
+    if (waiting && !canRetryStop(tried)) await this.tell(STOP_FAILED);
+  }
+
   async announce(airing) {
-    await this.storage.put(STORAGE_KEY, { ...airing, announced: true });
-    await this.storage.setAlarm(airing.endsAt);
+    if (this.now() < airing.endsAt - NOTICE_BEFORE_MS) return this.schedule(airing);
+    await this.schedule({ ...airing, announced: true });
     const restarting = airing.rooms.some(({ stopAt }) => stopAt === null || stopAt > airing.endsAt);
     if (restarting) await this.tell(ENDING_SOON);
   }
@@ -117,9 +166,12 @@ export class AiringTimer {
 
 export function publicAiring(airing) {
   if (!airing) return null;
+  const waiting = waitingRooms(airing).map((room) => room.id);
   return {
     endsAt: airing.endsAt,
     late: airing.attempts > 0,
+    waiting,
+    stuck: waiting.length > 0 && !canRetryStop(airing),
     rooms: airing.rooms.map(({ id, mode }) => ({ id, mode })),
   };
 }
@@ -147,23 +199,60 @@ export async function startAiring(client, env, timer, minutes, { now, sleep }) {
   if (!DURATIONS_MIN.includes(minutes)) throw new CommandError("INVALID_VALUE", "Durée attendue : 5, 10, 15 ou 20 minutes.");
   const started = now();
   const state = await readKnownState(client, env, now);
-  const airing = planAiring(state, minutes, now());
-  if (!(await timer.begin(airing))) throw new CommandError("INVALID_STATE", "Une aération est déjà en cours.");
+  const plan = planAiring(state, minutes, now());
+  await timer.begin(plan);
 
   const outcomes = await Promise.allSettled(
-    airing.rooms.map(({ id }) => runCommand(client, env, { roomId: id, setting: "mode", value: "off" }, { now, sleep })),
+    plan.rooms.map(({ id }) => runCommand(client, env, { roomId: id, setting: "mode", value: "off" }, { now, sleep })),
   );
-  const refused = airing.rooms.filter((_, i) => outcomes[i].reason instanceof CommandError);
+  outcomes.forEach(({ reason }, i) => {
+    if (reason) console.error("Aération : arrêt impossible", plan.rooms[i].id, reason.code, reason.message);
+  });
+  const stopped = plan.rooms.filter((_, i) => outcomes[i].value?.status === "confirmed");
+  const airing = await timer.confirmStopped(stopped.map((room) => room.id));
+
+  const refused = plan.rooms.filter((_, i) => outcomes[i].reason instanceof CommandError);
   if (refused.length) {
     const kept = await timer.release(refused.map((room) => room.id));
     const names = refused.map((room) => room.name).join(" et ");
-    throw new CommandError("COMMAND_FAILED", `Arrêt refusé : ${names}.${kept ? " L'autre pièce est en pause et se rallumera comme prévu." : ""}`);
+    const { reason } = outcomes.find((outcome) => outcome.reason instanceof CommandError);
+    throw new CommandError(
+      "COMMAND_FAILED",
+      `Arrêt impossible : ${names}. ${reason.message}${kept ? " L'autre pièce se rallumera comme prévu." : ""}`,
+    );
   }
   return {
-    status: outcomes.every(({ value }) => value?.status === "confirmed") ? "confirmed" : "pending",
+    status: stopped.length === plan.rooms.length ? "confirmed" : "pending",
     elapsedMs: now() - started,
-    airing: publicAiring({ ...airing, attempts: 0 }),
+    airing: publicAiring(airing),
   };
+}
+
+async function eachRoom(planned, action) {
+  const done = await Promise.all(
+    planned.map(async (plan) => {
+      try {
+        return await action(plan);
+      } catch (err) {
+        console.error("Aération : ordre refusé", plan.id, err?.code, err?.message);
+        return false;
+      }
+    }),
+  );
+  return planned.filter((_, i) => done[i]).map((plan) => plan.id);
+}
+
+export async function stopRooms(client, env, planned, { now, sleep, stillWaiting }) {
+  const { rooms } = await readKnownState(client, env, now);
+  const wanted = await stillWaiting();
+  return eachRoom(
+    planned.filter((plan) => wanted.includes(plan.id)),
+    async ({ id }) => {
+      if (rooms.find((room) => room.id === id)?.mode === "off") return true;
+      const { status } = await runCommand(client, env, { roomId: id, setting: "mode", value: "off" }, { now, sleep });
+      return status === "confirmed";
+    },
+  );
 }
 
 async function restartRoom(plan, room, { now, force, send }) {
@@ -180,25 +269,24 @@ async function restartRoom(plan, room, { now, force, send }) {
 export async function restartRooms(client, env, planned, { now, sleep, force = false }) {
   const { rooms, absence } = await readKnownState(client, env, now);
   if (absence.status === "on") return planned.map((plan) => plan.id);
-  const restarted = await Promise.all(
-    planned.map(async (plan) => {
-      const send = async (setting, value) =>
-        (await runCommand(client, env, { roomId: plan.id, setting, value }, { now, sleep })).status === "confirmed";
-      try {
-        return await restartRoom(plan, rooms.find((room) => room.id === plan.id), { now, force, send });
-      } catch (err) {
-        console.error("Aération : rallumage refusé", plan.id, err?.code, err?.message);
-        return false;
-      }
-    }),
-  );
-  return planned.filter((_, i) => restarted[i]).map((plan) => plan.id);
+  return eachRoom(planned, (plan) => {
+    const send = async (setting, value) =>
+      (await runCommand(client, env, { roomId: plan.id, setting, value }, { now, sleep })).status === "confirmed";
+    return restartRoom(plan, rooms.find((room) => room.id === plan.id), { now, force, send });
+  });
 }
 
 export async function stopAiring(client, env, timer, { now, sleep }) {
   const started = now();
   const airing = await timer.read();
   if (!airing) throw new CommandError("INVALID_STATE", "Aucune aération n'est en cours.");
-  const remaining = await timer.finish(await restartRooms(client, env, airing.rooms, { now, sleep, force: true }));
+  let restarted = [];
+  try {
+    restarted = await restartRooms(client, env, airing.rooms, { now, sleep, force: true });
+  } catch (err) {
+    if (!(err instanceof AtlanticError)) throw err;
+    console.error("Aération : rallumage impossible", err.code, err.message);
+  }
+  const remaining = await timer.finish(restarted);
   return { status: remaining ? "pending" : "confirmed", elapsedMs: now() - started, airing: publicAiring(remaining) };
 }
