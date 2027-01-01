@@ -718,6 +718,28 @@ async function silentAtlantic(browser) {
   }
 }
 
+async function slowAtlantic(browser) {
+  console.log("Atlantic qui exécute sans le dire à temps");
+  const server = await startServer();
+  const page = await openPage(browser);
+  try {
+    await signIn(page, server.url);
+    server.atlantic.answerDelayMs = 60_000;
+
+    await step("réponse trop lente : l'action est confirmée dès qu'elle se voit, sans erreur", async () => {
+      assert.notEqual(await page.getAttribute("#app", "data-mode"), "off");
+      await page.click("#power");
+      await page.locator("#send-line", { hasText: "Confirmé" }).waitFor({ timeout: 10_000 });
+      assert.equal(await page.getAttribute("#app", "data-mode"), "off");
+    });
+
+    await step("aucune erreur dans la console", async () => assert.deepEqual(page.errors, []));
+  } finally {
+    await page.context().close();
+    await server.close();
+  }
+}
+
 /* ---------- 3. Mise en page ---------- */
 
 async function layouts(browser, url) {
@@ -802,6 +824,7 @@ try {
   await airingTrouble(browser);
   await notifications();
   await silentAtlantic(browser);
+  await slowAtlantic(browser);
   await layouts(browser, server.url);
   await accessibility(browser, server.url);
   console.log(`\n${passed} vérifications réussies.`);

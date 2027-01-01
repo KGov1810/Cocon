@@ -154,6 +154,7 @@ export async function handleApi(request, env, deps = {}) {
 
     const now = deps.now ?? Date.now;
     const sleep = deps.sleep ?? defaultSleep;
+    const { slowMs } = deps;
     const client = createAtlanticClient(env, deps); // aucun appel réseau avant la première requête
 
     if (route === "GET /api/state") {
@@ -175,7 +176,7 @@ export async function handleApi(request, env, deps = {}) {
         client,
         env,
         { roomId, setting: body.setting, value: body.value },
-        { now, sleep },
+        { now, sleep, slowMs },
       );
       console.log("Commande", who.name, roomMatch[1], body.setting, result.status, `${result.elapsedMs} ms ·`, describeTrace(trace));
       if (body.setting === "mode") await whenTimerAnswers(() => airingTimer(env).release([roomId]));
@@ -192,7 +193,7 @@ export async function handleApi(request, env, deps = {}) {
           throw new CommandError("INVALID_STATE", "Une aération est en cours : rallumez d'abord les pièces.");
         }
       }
-      const result = await runAbsence(client, env, window, { now, sleep });
+      const result = await runAbsence(client, env, window, { now, sleep, slowMs });
       console.log("Absence", who.name, window ? "programmée" : "annulée", result.status, `${result.elapsedMs} ms`);
       return json(result, result.status === "confirmed" ? 200 : 202);
     }

@@ -475,3 +475,233 @@ describe("commandes", () => {
     assert.equal(setupReads, 2);
   });
 });
+
+describe("commandes : Atlantic applique l'ordre sans le dire à temps", () => {
+  const timeout = () => Object.assign(new Error("trop long"), { name: "TimeoutError" });
+  const never = () => new Promise(() => {});
+
+  function slowAtlantic({ onWrite, ignores = () => false, appliedAfterReads = 1, onPoll = () => 3, setup = makeSetup(), format = (value) => value }) {
+    const applied = [];
+    const counts = { writes: 0, reads: 0, polls: 0 };
+    const reply = (status, body) => new Response(JSON.stringify(body), { status });
+    const fetchImpl = async (url, init = {}) => {
+      const { pathname } = new URL(url);
+      if (pathname === "/users/token") return reply(200, { access_token: "jeton", expires_in: 3600 });
+      if (pathname === "/magellan/cozytouch/setupviewv2") {
+        counts.reads += 1;
+        for (const { at, deviceId, capabilityId, value } of applied) {
+          if (counts.reads < at) continue;
+          setup.devices.find((d) => d.deviceId === deviceId).capabilities.find((c) => c.capabilityId === capabilityId).value = format(value);
+        }
+        return reply(200, [structuredClone(setup)]);
+      }
+      if (pathname === "/magellan/executions/writecapability") {
+        counts.writes += 1;
+        const order = JSON.parse(init.body);
+        if (appliedAfterReads !== null && !ignores(order)) applied.push({ at: counts.reads + appliedAfterReads, ...order });
+        return onWrite(reply);
+      }
+      counts.polls += 1;
+      const state = onPoll();
+      if (state instanceof Error) throw state;
+      return reply(200, { state });
+    };
+    return { fetchImpl, counts };
+  }
+
+  async function run(atlantic, body, { roomId = 1001, slowMs = 20 } = {}) {
+    const time = fakeTime();
+    const started = time.now();
+    const res = await handleApi(command(roomId, body), ENV, { fetchImpl: atlantic.fetchImpl, ...time, slowMs });
+    return { status: res.status, body: await res.json(), ms: time.now() - started };
+  }
+
+  const fail = (err) => () => {
+    throw err;
+  };
+
+  it("confirme dès que le changement se voit, sans renvoyer l'ordre", async () => {
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), appliedAfterReads: 2 });
+    const { status, body, ms } = await run(atlantic, { setting: "mode", value: "off" });
+    assert.equal(status, 200);
+    assert.equal(body.status, "confirmed");
+    assert.equal(atlantic.counts.writes, 1);
+    assert.ok(ms < 5000, `${ms} ms`);
+  });
+
+  it("n'attend pas la fin d'une réponse qui traîne", { timeout: 2000 }, async () => {
+    const atlantic = slowAtlantic({ onWrite: never });
+    const { status, body } = await run(atlantic, { setting: "program", value: true });
+    assert.equal(status, 200);
+    assert.equal(body.program.active, true);
+    assert.equal(atlantic.counts.writes, 1);
+  });
+
+  it("reprend le suivi normal si la réponse finit par arriver", async () => {
+    let answer;
+    const atlantic = slowAtlantic({ onWrite: () => new Promise((resolve) => (answer = resolve)), appliedAfterReads: null });
+    setTimeout(() => answer(new Response("501", { status: 201 })), 25);
+    const res = await handleApi(command(1001, { setting: "mode", value: "off" }), ENV, {
+      fetchImpl: atlantic.fetchImpl,
+      now: Date.now,
+      sleep: () => new Promise((resolve) => setTimeout(resolve, 15)),
+      slowMs: 10,
+    });
+    assert.equal(res.status, 200);
+    assert.ok(atlantic.counts.polls >= 1);
+  });
+
+  it("dit « pas encore confirmé », et non une erreur, si rien ne se voit", async () => {
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), appliedAfterReads: null });
+    const { status, body, ms } = await run(atlantic, { setting: "mode", value: "off" });
+    assert.equal(status, 202);
+    assert.equal(body.status, "pending");
+    assert.ok(ms <= 10_000, `${ms} ms`);
+    assert.ok(atlantic.counts.reads <= 7, `${atlantic.counts.reads} lectures`);
+  });
+
+  it("vérifie aussi quand c'est le suivi de l'ordre qui ne répond plus", async () => {
+    const atlantic = slowAtlantic({ onWrite: (reply) => reply(201, 501), onPoll: timeout });
+    const { status } = await run(atlantic, { setting: "mode", value: "off" });
+    assert.equal(status, 200);
+    assert.equal(atlantic.counts.writes, 1);
+  });
+
+  it("erreur 500 mais ordre appliqué : confirmé", async () => {
+    const atlantic = slowAtlantic({ onWrite: (reply) => reply(500, {}) });
+    assert.equal((await run(atlantic, { setting: "mode", value: "off" })).status, 200);
+  });
+
+  it("erreur 500 et rien n'a changé : le message parle des serveurs d'Atlantic", async () => {
+    const atlantic = slowAtlantic({ onWrite: (reply) => reply(500, {}), appliedAfterReads: null });
+    const { status, body } = await run(atlantic, { setting: "mode", value: "off" });
+    assert.equal(status, 502);
+    assert.match(body.error.message, /serveurs d'Atlantic.*HTTP 500.*télécommande/);
+  });
+
+  it("ne prend pas pour preuve une valeur qui était déjà affichée avant l'ordre", async () => {
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), appliedAfterReads: null });
+    const { status } = await run(atlantic, { setting: "mode", value: "heat" });
+    assert.equal(status, 202);
+  });
+
+  it("quota dépassé : s'arrête aussitôt, sans lecture de plus", async () => {
+    const atlantic = slowAtlantic({ onWrite: () => new Response("{}", { status: 429 }), appliedAfterReads: null });
+    const { status } = await run(atlantic, { setting: "mode", value: "off" });
+    assert.equal(status, 429);
+    assert.equal(atlantic.counts.reads, 1);
+  });
+
+  it("reconnaît une consigne écrite autrement par Atlantic (21 et 21.0)", async () => {
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), format: (value) => Number(value).toFixed(1) });
+    assert.equal((await run(atlantic, { setting: "setpoint", value: 21 })).status, 200);
+  });
+
+  it("programme modifié sur plusieurs jours : confirmé quand tous les jours se voient", async () => {
+    const slots = [{ minutes: 390, setpoint: 20 }, { minutes: 1290, setpoint: 18 }];
+    for (const [appliedAfterReads, expected] of [[1, 200], [null, 202]]) {
+      resetSetupCache();
+      const atlantic = slowAtlantic({ onWrite: fail(timeout()), appliedAfterReads });
+      const { status } = await run(atlantic, { setting: "schedule", value: { kind: "heat", days: [0, 1, 2], slots } });
+      assert.equal(status, expected);
+      assert.equal(atlantic.counts.writes, 3);
+    }
+  });
+
+  it("la commande suivante part de la valeur vérifiée", async () => {
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()) });
+    await run(atlantic, { setting: "mode", value: "off" });
+    const { status, body } = await run(atlantic, { setting: "setpoint", value: 21 });
+    assert.equal(status, 422);
+    assert.equal(body.error.code, "INVALID_STATE");
+  });
+
+  it("dit le refus d'Atlantic même s'il arrive en retard", async () => {
+    let answer;
+    const atlantic = slowAtlantic({ onWrite: () => new Promise((resolve) => (answer = resolve)), appliedAfterReads: null });
+    setTimeout(() => answer(new Response("{}", { status: 400 })), 25);
+    const res = await handleApi(command(1001, { setting: "mode", value: "off" }), ENV, {
+      fetchImpl: atlantic.fetchImpl,
+      now: Date.now,
+      sleep: () => new Promise((resolve) => setTimeout(resolve, 15)),
+      slowMs: 10,
+    });
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).error.code, "COMMAND_REFUSED");
+    assert.ok(atlantic.counts.reads <= 3, `${atlantic.counts.reads} lectures`);
+  });
+
+  it("plusieurs étapes sans réponse : l'attente ne s'additionne pas", async () => {
+    const setup = makeSetup({ chambre: { 184: "1" } });
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), appliedAfterReads: null, setup });
+    const { status, ms } = await run(atlantic, { setting: "setpoint", value: 21 });
+    assert.equal(status, 202);
+    assert.ok(atlantic.counts.writes >= 2);
+    assert.ok(ms <= 9000, `${ms} ms`);
+  });
+
+  it("programme modifié sur plusieurs jours : pas confirmé si un seul jour se voit", async () => {
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), ignores: ({ capabilityId }) => capabilityId !== 100320 });
+    const value = { kind: "heat", days: [0, 1, 2], slots: [{ minutes: 390, setpoint: 21 }] };
+    assert.equal((await run(atlantic, { setting: "schedule", value })).status, 202);
+  });
+
+  it("répond en moins de 15 s quand plus rien ne répond", { timeout: 2000 }, async () => {
+    const time = fakeTime();
+    let silent = false;
+    const atlantic = slowAtlantic({
+      onWrite: () => {
+        silent = true;
+        return never();
+      },
+    });
+    const fetchImpl = (url, init) => (silent ? never() : atlantic.fetchImpl(url, init));
+    const res = await handleApi(command(1001, { setting: "mode", value: "off" }), ENV, { fetchImpl, ...time, slowMs: 10 });
+    assert.equal(res.status, 202);
+    assert.ok(time.now() - 1_000_000 <= 9000);
+  });
+
+  it("quota atteint pendant la vérification : n'insiste pas", async () => {
+    let limited = false;
+    let refusals = 0;
+    const atlantic = slowAtlantic({
+      onWrite: () => {
+        limited = true;
+        throw timeout();
+      },
+    });
+    const fetchImpl = async (url, init) => {
+      if (!limited) return atlantic.fetchImpl(url, init);
+      refusals += 1;
+      return new Response("{}", { status: 429 });
+    };
+    const res = await handleApi(command(1001, { setting: "mode", value: "off" }), ENV, { fetchImpl, ...fakeTime(), slowMs: 20 });
+    assert.equal(res.status, 202);
+    assert.equal(refusals, 1);
+  });
+
+  it("ne suit pas un ordre lent plus de 12 s", async () => {
+    const time = fakeTime();
+    const atlantic = slowAtlantic({
+      onWrite: (reply) => reply(201, 501),
+      onPoll: () => {
+        time.sleep(2500);
+        return 2;
+      },
+      appliedAfterReads: null,
+    });
+    const started = time.now();
+    const res = await handleApi(command(1001, { setting: "mode", value: "off" }), ENV, { fetchImpl: atlantic.fetchImpl, ...time, slowMs: 20 });
+    assert.equal(res.status, 202);
+    assert.ok(time.now() - started <= 15_000, `${time.now() - started} ms`);
+  });
+
+  it("consigne pendant un programme : chaque étape est vérifiée, aucune n'est renvoyée", async () => {
+    const setup = makeSetup({ chambre: { 184: "1", 157: "1" } });
+    const atlantic = slowAtlantic({ onWrite: fail(timeout()), setup });
+    const { status, ms } = await run(atlantic, { setting: "setpoint", value: 21 });
+    assert.equal(status, 200);
+    assert.ok(atlantic.counts.writes >= 2 && atlantic.counts.writes <= 3, `${atlantic.counts.writes} écritures`);
+    assert.ok(ms < 1000, `${ms} ms`);
+  });
+});

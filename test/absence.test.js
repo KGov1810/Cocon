@@ -180,3 +180,47 @@ describe("absence et mémoire du relais", () => {
     assert.equal((await res.json()).error.code, "INVALID_STATE");
   });
 });
+
+describe("absence : Atlantic l'enregistre sans le dire à temps", () => {
+  const window = { start: NOW_S, end: NOW_S + 86400 };
+  const timeout = () => Object.assign(new Error("trop long"), { name: "TimeoutError" });
+
+  async function save({ applied, failure = () => Promise.reject(timeout()) }) {
+    const setup = makeSetup();
+    const { fetchImpl, puts, writes } = fakeAtlantic({ setup });
+    const slow = async (url, init = {}) => {
+      if (init.method !== "PUT") return fetchImpl(url, init);
+      await fetchImpl(url, init);
+      const hub = setup.devices.find((d) => d.deviceId === 1000);
+      if (applied) {
+        hub.capabilities.find((c) => c.capabilityId === 152).value = "1";
+        hub.capabilities.find((c) => c.capabilityId === 222).value = `[${window.start},${window.end}]`;
+      }
+      return failure();
+    };
+    const res = await handleApi(setAbsence(window), ENV, { fetchImpl: slow, ...fakeTime(), slowMs: 20 });
+    return { status: res.status, body: await res.json(), puts, writes };
+  }
+
+  it("confirme l'absence dès qu'elle se voit, sans la renvoyer", async () => {
+    const { status, body, puts } = await save({ applied: true });
+    assert.equal(status, 200);
+    assert.equal(body.status, "confirmed");
+    assert.equal(puts.length, 1);
+  });
+
+  it("n'attend pas la fin d'une réponse qui traîne", { timeout: 2000 }, async () => {
+    assert.equal((await save({ applied: true, failure: () => new Promise(() => {}) })).status, 200);
+  });
+
+  it("dit « pas encore confirmé » si rien ne se voit, et ne touche pas au hub", async () => {
+    const { status, writes } = await save({ applied: false });
+    assert.equal(status, 202);
+    assert.equal(writes.length, 0);
+  });
+
+  it("erreur 500 et rien n'a changé : l'erreur est dite", async () => {
+    const { status } = await save({ applied: false, failure: async () => new Response("{}", { status: 500 }) });
+    assert.equal(status, 502);
+  });
+});

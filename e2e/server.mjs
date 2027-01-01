@@ -65,6 +65,8 @@ function fakeAtlantic({ silent = false } = {}, atlantic = {}) {
   const reply = (status, body) =>
     new Promise((resolve) => setTimeout(() => resolve(new Response(body === undefined ? null : JSON.stringify(body), { status })), 120));
 
+  const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref());
+
   return async (url, init = {}) => {
     const { pathname } = new URL(url);
     const method = init.method ?? "GET";
@@ -95,6 +97,7 @@ function fakeAtlantic({ silent = false } = {}, atlantic = {}) {
         // Une dérogation dure la durée demandée (158) ; elle se lit dans 159.
         if (capabilityId === 157) setCap(deviceId, 159, value === "1" ? getCap(deviceId, 158) : "0");
       }, 3000);
+      if (atlantic.answerDelayMs) await later(atlantic.answerDelayMs);
       return reply(201, id);
     }
 
@@ -140,7 +143,7 @@ async function serveFile(pathname, headers) {
 export async function startServer(options = {}) {
   resetTokenCache();
   resetSetupCache();
-  const atlantic = { writeStatus: null };
+  const atlantic = { writeStatus: null, answerDelayMs: 0 };
   const fetchImpl = fakeAtlantic(options, atlantic);
   let alarm = null;
   let skippedMs = 0;

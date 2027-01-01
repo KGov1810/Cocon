@@ -83,6 +83,12 @@ Téléphone                    Relais                               Atlantic
    │ (sauf la consigne, affichée dès le geste)
 ```
 
+- **Réponse lente** : Atlantic exécute parfois un ordre sans le dire à temps. Si
+  l'envoi ou son suivi reste 3 s sans réponse (ou échoue avec une erreur de ses
+  serveurs), le relais relit l'état du logement, 4 fois au plus en 9 s, tout en
+  attendant encore la réponse. L'ordre est confirmé dès que la valeur s'y voit. Il
+  n'est jamais renvoyé. Une valeur déjà affichée avant l'ordre ne prouve rien : la
+  commande reste alors « en attente ». L'absence suit la même règle.
 - **Une commande à la fois par pièce.** Les choix de la pièce sont désactivés
   pendant l'envoi, et l'écran dit ce qui a été demandé à Atlantic.
 - **L'écran ne montre que ce qu'Atlantic a confirmé.** Le mode (et donc la couleur),
@@ -111,7 +117,8 @@ Téléphone                    Relais                               Atlantic
   Worker (Cloudflare, onglet *Logs* du Worker `cocon`), par exemple
   `confirmed 1366 ms · état en mémoire · 1 écriture (envoi 122 ms) · attente
   d'Atlantic 1244 ms · 2 vérifications`. L'« attente d'Atlantic » est sa part :
-  le relais ne peut pas la réduire.
+  le relais ne peut pas la réduire. « Réponse lente, 2 contrôles de l'état » s'y
+  ajoute quand la confirmation vient de l'état du logement.
 
 ## Programme hebdomadaire
 
@@ -267,10 +274,11 @@ Téléphone            Worker                          Minuteur (Durable Object)
 | Mot de passe Cozytouch refusé | 503 `AUTH_REFUSED` | Message explicite |
 | Jeton Atlantic expiré | Reconnexion automatique (une fois) | Rien |
 | Quota Atlantic dépassé | 429 `RATE_LIMITED` + délai | « Réessayez dans N s » |
-| Atlantic lent ou injoignable | 504 `TIMEOUT` / 502 `UPSTREAM` | Message explicite |
+| Atlantic lent ou injoignable à la lecture | 504 `TIMEOUT` / 502 `UPSTREAM` | Message explicite |
+| Ordre sans réponse, mais visible dans l'état | 200 `confirmed` | « Confirmé par Atlantic » |
 | Pièce inconnue (ou le hub) | 404 `ROOM_NOT_FOUND` | Message explicite |
 | Valeur ou réglage refusé par le relais | 422 `INVALID_VALUE`, `INVALID_STATE`, `UNKNOWN_SETTING`, `UNAVAILABLE` | Message explicite, rien n'est envoyé |
-| Écriture rejetée par Atlantic | 502 `COMMAND_REFUSED` | « Atlantic a refusé la commande » |
+| Écriture rejetée par Atlantic (et non visible dans l'état, si ses serveurs sont en erreur) | 502 `COMMAND_REFUSED` | « Atlantic a refusé la commande » |
 | L'unité n'applique pas la commande | 502 `COMMAND_FAILED` | « L'unité n'a pas pu appliquer la commande » |
 | Pas de confirmation dans les ≈ 10 s | 202 `pending` | « Envoyé, Atlantic n'a pas encore confirmé » |
 

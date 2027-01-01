@@ -5,7 +5,8 @@
  *   1. on lit l'état de la pièce (mémoire récente, sinon Atlantic : ≈ 2 s) ;
  *   2. planCommand() la valide et la traduit en écritures de capacités ;
  *   3. chaque écriture est envoyée, puis on suit son « exécution » côté Atlantic
- *      jusqu'à confirmation, refus, ou expiration du délai d'attente ;
+ *      jusqu'à confirmation, refus, ou expiration du délai d'attente ; si Atlantic
+ *      tarde à répondre, c'est l'état du logement qui confirme la valeur écrite ;
  *   4. confirmée, le relais retient les valeurs écrites : la commande suivante
  *      n'a pas à relire l'état, et une lecture d'Atlantic encore en retard (il
  *      met quelques secondes à montrer une valeur confirmée) ne les efface pas.
@@ -13,6 +14,7 @@
  */
 
 import { absenceDevice, ABSENCE_CAP, planAbsence, readAbsence, setupBody, windowValue } from "./absence.js";
+import { AtlanticError } from "./atlantic.js";
 import { CommandError } from "./errors.js";
 import { planCommand, readRooms } from "./rooms.js";
 
@@ -29,6 +31,12 @@ const EXECUTION_POLL_DELAYS_MS = [500, 500, 500, 500, 500, 700, 1000, 1300, 1500
 
 /** Durée pendant laquelle une valeur confirmée prime sur une lecture d'Atlantic qui ne la montre pas. */
 const CONFIRMED_MS = 90_000;
+
+const EXECUTION_WAIT_MAX_MS = 12_000;
+
+const SLOW_ANSWER_MS = 3000;
+const HOME_CHECK_DELAYS_MS = [0, 2000, 3000, 4000];
+const HOME_WATCH_MS = 9000;
 
 const PROGRAM_SETTINGS = new Set(["program", "schedule"]);
 
@@ -106,10 +114,61 @@ export async function readKnownState(client, env, now) {
   return { rooms: readRooms(setup, now()), absence: readAbsence(setup) };
 }
 
+function patiently(run, promise) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new AtlanticError("TIMEOUT", "Le cloud Atlantic tarde à répondre.")), run.slowMs);
+  });
+  promise.catch(() => {});
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+const isDoubtful = (err) => err.code === "TIMEOUT" || err.code === "UPSTREAM" || err.status >= 500;
+
+const compact = (value) => String(value).replaceAll(" ", "");
+
+const sameValue = (a, b) => a != null && a !== "" && (compact(a) === compact(b) || Number(a) === Number(b));
+
+const showsWrites = (deviceId, writes) => (setup) =>
+  writes.every(({ capabilityId, value }) => sameValue(findCapability(setup, `${deviceId}:${capabilityId}`)?.value, value));
+
+const showsAbsence = (window) => (setup) => {
+  const { status, start, end } = readAbsence(setup);
+  return window ? status !== "off" && start === window.start && end === window.end : status === "off";
+};
+
+async function homeShows(run, shows) {
+  if (!run.reading) {
+    run.trace.homeReads += 1;
+    run.reading = loadSetup(run.client, run.env, run.now, 0).finally(() => (run.reading = null));
+  }
+  return shows(await patiently(run, run.reading));
+}
+
+async function watchHome(run, { shows, canProve, doubt, sending = null }) {
+  let reason = doubt;
+  let answer = null;
+  sending?.then((executionId) => (answer = { executionId }), (err) => (reason = err));
+  run.watchEnd ??= run.now() + HOME_WATCH_MS;
+  const checkAnswer = async () => (answer?.executionId ? checkExecution(run, answer.executionId) : "pending");
+  for (const delay of HOME_CHECK_DELAYS_MS) {
+    if (delay > 0 && run.now() + delay > run.watchEnd) break;
+    await run.sleep(delay);
+    if (!isDoubtful(reason)) throw reason;
+    if (answer?.executionId === null) return "confirmed";
+    const [execution, home] = await Promise.allSettled([checkAnswer(), canProve && homeShows(run, shows)]);
+    if (home.value === true) return "confirmed";
+    if (execution.value && execution.value !== "pending") return execution.value;
+    if ([execution, home].some((check) => check.reason && !isDoubtful(check.reason))) break;
+  }
+  if (answer || reason.code === "TIMEOUT") return "pending";
+  throw reason;
+}
+
 /** Lit une exécution une fois : "confirmed", "pending" (pas encore finie, ou illisible) ou "failed". */
 async function checkExecution(run, executionId) {
   run.trace.checks += 1;
-  const state = await run.client.getExecutionState(executionId);
+  const state = await patiently(run, run.client.getExecutionState(executionId));
   if (state === EXECUTION_DONE) return "confirmed";
   if (state === null || state === EXECUTION_WAITING || state === EXECUTION_RUNNING) return "pending";
   return "failed";
@@ -120,6 +179,7 @@ async function waitForExecution(run, executionId) {
   const started = run.now();
   try {
     for (const delay of EXECUTION_POLL_DELAYS_MS) {
+      if (run.now() - started + delay > EXECUTION_WAIT_MAX_MS) break;
       await run.sleep(delay);
       const outcome = await checkExecution(run, executionId);
       if (outcome !== "pending") return outcome;
@@ -130,25 +190,27 @@ async function waitForExecution(run, executionId) {
   }
 }
 
-async function send(run, roomId, { capabilityId, value }) {
+async function send(run, deviceId, { capabilityId, value }) {
   const started = run.now();
-  const { status, executionId } = await run.client.writeCapability(roomId, capabilityId, value);
   run.trace.writes += 1;
+  const { status, executionId } = await run.client.writeCapability(deviceId, capabilityId, value);
   run.trace.sendMs += run.now() - started;
   if (!executionId) {
-    throw new CommandError(
+    const refusal = new CommandError(
       "COMMAND_REFUSED",
       status >= 500
         ? `Les serveurs d'Atlantic ont une erreur (HTTP ${status}). Réessayez plus tard, ou utilisez la télécommande.`
         : `Atlantic a refusé la commande (HTTP ${status}).`,
     );
+    throw Object.assign(refusal, { status });
   }
   return executionId;
 }
 
 /** Contexte d'une commande : client, horloge, et relevé des temps pour le journal. */
-function newRun(client, { now, sleep }) {
-  return { client, now, sleep, trace: { state: null, writes: 0, sendMs: 0, waitMs: 0, checks: 0 } };
+function newRun(client, env, { now, sleep, slowMs = SLOW_ANSWER_MS }) {
+  const trace = { state: null, writes: 0, sendMs: 0, waitMs: 0, checks: 0, homeReads: 0 };
+  return { client, env, now, sleep, slowMs, trace, before: null, reading: null, watchEnd: null };
 }
 
 /** Retient (confirmées) ou oublie (incertaines) les valeurs d'une commande. */
@@ -160,6 +222,17 @@ function recordWrites(roomId, writes, confirmed, now) {
   }
 }
 
+async function applyWrite(run, deviceId, write, { isStep = false } = {}) {
+  const sending = send(run, deviceId, write);
+  try {
+    return await waitForExecution(run, await patiently(run, sending));
+  } catch (doubt) {
+    if (!isDoubtful(doubt)) throw doubt;
+    const shows = showsWrites(deviceId, [write]);
+    return watchHome(run, { shows, canProve: isStep || !shows(run.before), doubt, sending });
+  }
+}
+
 /**
  * Écritures dépendantes (ex. durée de dérogation, puis dérogation, puis
  * consigne) : chacune attend la confirmation de la précédente.
@@ -167,7 +240,7 @@ function recordWrites(roomId, writes, confirmed, now) {
 async function runInOrder(run, roomId, writes) {
   const outcomes = [];
   for (const write of writes) {
-    const outcome = await waitForExecution(run, await send(run, roomId, write));
+    const outcome = await applyWrite(run, roomId, write, { isStep: write !== writes.at(-1) });
     if (outcome === "failed") return ["failed"];
     outcomes.push(outcome);
   }
@@ -181,11 +254,26 @@ async function runInOrder(run, roomId, writes) {
  */
 async function runAsBatch(run, roomId, writes) {
   const executions = [];
-  for (const write of writes) executions.push(await send(run, roomId, write));
-  const last = await waitForExecution(run, executions.at(-1));
-  const others = [];
-  for (const executionId of executions.slice(0, -1)) others.push(await checkExecution(run, executionId));
-  return [...others, last];
+  let doubt = null;
+  const noteDoubt = (err) => {
+    if (!isDoubtful(err)) throw err;
+    doubt = err;
+  };
+  for (const write of writes) {
+    await patiently(run, send(run, roomId, write)).then((executionId) => executions.push(executionId), noteDoubt);
+  }
+  if (!doubt) {
+    try {
+      const last = await waitForExecution(run, executions.at(-1));
+      const others = [];
+      for (const executionId of executions.slice(0, -1)) others.push(await checkExecution(run, executionId));
+      return [...others, last];
+    } catch (err) {
+      noteDoubt(err);
+    }
+  }
+  const shows = showsWrites(roomId, writes);
+  return [await watchHome(run, { shows, canProve: !shows(run.before), doubt })];
 }
 
 /**
@@ -194,11 +282,12 @@ async function runAsBatch(run, roomId, writes) {
  *   trace : où le temps est passé (pour le journal, pas pour le téléphone)
  * @throws {CommandError} demande invalide, pièce inconnue, ou refus d'Atlantic
  */
-export async function runCommand(client, env, { roomId, setting, value }, { now, sleep }) {
+export async function runCommand(client, env, { roomId, setting, value }, { now, sleep, slowMs }) {
   const started = now();
-  const run = newRun(client, { now, sleep });
+  const run = newRun(client, env, { now, sleep, slowMs });
   const fromMemory = inMemory(env, now, SETUP_MAX_AGE_MS);
-  const setup = withConfirmedWrites(await loadSetup(client, env, now, SETUP_MAX_AGE_MS), now);
+  run.before = await loadSetup(client, env, now, SETUP_MAX_AGE_MS);
+  const setup = withConfirmedWrites(run.before, now);
   run.trace.state = fromMemory ? "memory" : now() - started;
   const readRoom = (source) => readRooms(source, now()).find((r) => r.id === roomId);
   const room = readRoom(setup);
@@ -226,37 +315,62 @@ export async function runCommand(client, env, { roomId, setting, value }, { now,
 }
 
 /** Ligne de journal : où le temps d'une commande est passé. */
-export function describeTrace({ state, writes, sendMs, waitMs, checks }) {
+export function describeTrace({ state, writes, sendMs, waitMs, checks, homeReads }) {
   const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
   return [
     state === "memory" ? "état en mémoire" : `état relu chez Atlantic en ${state} ms`,
     `${plural(writes, "écriture")} (envoi ${sendMs} ms)`,
     `attente d'Atlantic ${waitMs} ms`,
     plural(checks, "vérification"),
-  ].join(" · ");
+    homeReads > 0 && `réponse lente, ${plural(homeReads, "contrôle")} de l'état`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+async function saveAbsence(run, setup, window) {
+  const { status } = await run.client.putSetup(setup.id, setupBody(setup, window));
+  if (status >= 200 && status < 300) return null;
+  throw Object.assign(new CommandError("COMMAND_REFUSED", `Atlantic a refusé l'absence (HTTP ${status}).`), { status });
+}
+
+async function applyAbsence(run, setup, window) {
+  const sending = saveAbsence(run, setup, window);
+  try {
+    await patiently(run, sending);
+    return "confirmed";
+  } catch (doubt) {
+    if (!isDoubtful(doubt)) throw doubt;
+    const shows = showsAbsence(window);
+    return watchHome(run, { shows, canProve: !shows(setup), doubt, sending });
+  }
 }
 
 /**
  * Programme ou annule l'absence de tout le logement.
  * @param {{ start: number, end: number } | null} request  null pour annuler
  */
-export async function runAbsence(client, env, request, { now, sleep }) {
+export async function runAbsence(client, env, request, { now, sleep, slowMs }) {
   const started = now();
   const window = request === null ? null : planAbsence(request, now());
   const setup = await loadSetup(client, env, now, SETUP_MAX_AGE_MS);
   const hub = absenceDevice(setup);
   if (!hub) throw new CommandError("UNKNOWN_SETTING", "Ce logement ne propose pas de mode Absence.");
 
+  const run = newRun(client, env, { now, sleep, slowMs });
+  run.before = setup;
   let outcome;
   try {
-    const { status } = await client.putSetup(setup.id, setupBody(setup, window));
-    if (status < 200 || status >= 300) {
-      throw new CommandError("COMMAND_REFUSED", `Atlantic a refusé l'absence (HTTP ${status}).`);
-    }
+    outcome = await applyAbsence(run, setup, window);
     // Le logement a pris la fenêtre ; on la recopie sur le hub, comme l'appli
     // Cozytouch. Un refus du hub n'annule pas l'absence : elle reste « en attente ».
-    const { executionId } = await client.writeCapability(hub.deviceId, ABSENCE_CAP.window, windowValue(window));
-    outcome = executionId ? await waitForExecution(newRun(client, { now, sleep }), executionId) : "pending";
+    if (outcome === "confirmed") {
+      const copy = { capabilityId: ABSENCE_CAP.window, value: windowValue(window) };
+      outcome = await applyWrite(run, hub.deviceId, copy, { isStep: true }).catch((err) => {
+        if (err instanceof CommandError) return "pending";
+        throw err;
+      });
+    }
   } finally {
     // Le hub arrête ou relance les unités : ni l'état lu ni les valeurs retenues ne tiennent plus.
     setupCache = null;

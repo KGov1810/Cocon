@@ -758,16 +758,30 @@ describe("aération : départ refusé ou incertain", () => {
     assert.deepEqual(modes(home), ["4", "3"]);
   });
 
+  const startWith = (home, fetchImpl) =>
+    handleApi(
+      new Request(`${ORIGIN}/api/airing`, { method: "POST", headers: { Origin: ORIGIN, Cookie: `cocon_key=${KEY}` }, body: JSON.stringify({ minutes: 10 }) }),
+      { AIRING: airingBinding(home.timer), ACCESS_KEYS: `Kevin:${KEY}`, COZYTOUCH_EMAIL: "a", COZYTOUCH_PASSWORD: "b", COZYTOUCH_CLIENT_ID: "c", ATLANTIC_API: "https://atlantic.test" },
+      { fetchImpl, now: home.now, sleep: async () => {} },
+    );
+
+  it("annonce les pièces arrêtées dès que l'état le montre, même si le suivi ne répond plus", async () => {
+    const home = house();
+    const res = await startWith(home, async (url, init) => {
+      if (/^\/magellan\/executions\/\d+$/.test(new URL(url).pathname)) throw new Error("coupure");
+      return home.cloud.fetchImpl(url, init);
+    });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).airing.waiting.length, 0);
+    assert.equal(home.cloud.writes.length, 2);
+  });
+
   it("garde le rallumage prévu quand Atlantic lâche en plein arrêt", async () => {
     const home = house();
-    const { fetchImpl } = home.cloud;
-    const broken = async (url, init) => (new URL(url).pathname.startsWith("/magellan/executions/5") ? Promise.reject(new Error("coupure")) : fetchImpl(url, init));
-    const env = { AIRING: airingBinding(home.timer), ACCESS_KEYS: `Kevin:${KEY}`, COZYTOUCH_EMAIL: "a", COZYTOUCH_PASSWORD: "b", COZYTOUCH_CLIENT_ID: "c", ATLANTIC_API: "https://atlantic.test" };
-    const res = await handleApi(
-      new Request(`${ORIGIN}/api/airing`, { method: "POST", headers: { Origin: ORIGIN, Cookie: `cocon_key=${KEY}` }, body: JSON.stringify({ minutes: 10 }) }),
-      env,
-      { fetchImpl: broken, now: home.now, sleep: async () => {} },
-    );
+    const res = await startWith(home, async (url, init) => {
+      if (home.cloud.writes.length === 2 && !new URL(url).pathname.endsWith("/writecapability")) throw new Error("coupure");
+      return home.cloud.fetchImpl(url, init);
+    });
     assert.equal(res.status, 202);
     assert.deepEqual(modes(home), ["0", "0"]);
     await home.ring();
