@@ -26,6 +26,7 @@ export const PROGRAM_CAP = {
   maxPerDay: 306,
   minPerWeek: 348,
   extendedStates: 100013,
+  economy: 100507,
   heat: 100320, // lundi ; +1 par jour jusqu'à dimanche
   cool: 100327,
 };
@@ -35,6 +36,7 @@ const EXTENDED_OFF = 1;
 const STORED_SLOTS = 10;
 const DAYS = 7;
 const DAY_MINUTES = 1440;
+const MINUTE_MS = 60_000;
 const MAX_OVERRIDE_MINUTES = 1440;
 
 /** Lit un jour stocké ; une valeur illisible donne un jour vide. */
@@ -89,6 +91,18 @@ function nextChange(days, clock) {
   return null;
 }
 
+function currentChange(days, kind, now, offsetSeconds) {
+  const clock = localClock(now, offsetSeconds);
+  for (let back = 0; back <= DAYS; back += 1) {
+    const day = (clock.day - back + DAYS) % DAYS;
+    const slot = days[day].findLast(({ minutes }) => back > 0 || minutes <= clock.minutes);
+    if (!slot) continue;
+    const ageMinutes = back * DAY_MINUTES + clock.minutes - slot.minutes;
+    return { kind, day, minutes: slot.minutes, off: slot.off, startedAt: now - (now % MINUTE_MS) - ageMinutes * MINUTE_MS };
+  }
+  return null;
+}
+
 /** Programme suivi dans un mode donné (null : aucun, par exemple en ventilation). */
 function scheduleKindFor(mode) {
   if (mode === "heat") return "heat";
@@ -125,6 +139,7 @@ export function readProgram(get, { mode, now, offsetSeconds }) {
   return {
     active,
     offAvailable: ((int(PROGRAM_CAP.extendedStates) ?? 0) & EXTENDED_OFF) !== 0,
+    ecoAvailable: get(PROGRAM_CAP.economy) !== undefined,
     limits: {
       step: int(PROGRAM_CAP.step) || 15,
       minGap: int(PROGRAM_CAP.minGap) ?? 60,
@@ -137,6 +152,7 @@ export function readProgram(get, { mode, now, offsetSeconds }) {
       active: String(get(PROGRAM_CAP.override)) === "1",
       remainingMinutes: int(PROGRAM_CAP.overrideRemaining) ?? 0,
     },
+    current: active && followed ? currentChange(followed, kind, now, offsetSeconds) : null,
     next: active && followed ? nextChange(followed, localClock(now, offsetSeconds)) : null,
   };
 }
@@ -149,6 +165,8 @@ function readSlot(slot, range, program) {
   if (!Number.isInteger(minutes) || minutes < 0 || minutes >= DAY_MINUTES || minutes % program.limits.step !== 0) {
     throw invalid(`Les horaires se règlent par pas de ${program.limits.step} min, entre 00:00 et 23:59.`);
   }
+  if (slot.eco !== undefined && typeof slot.eco !== "boolean") throw invalid("Créneau invalide.");
+  if (slot.eco && !program.ecoAvailable) throw invalid("Cette unité ne propose pas l'économie d'énergie.");
   if (slot.off === true) {
     if (!program.offAvailable) throw invalid("Cette unité ne propose pas de créneau Arrêt.");
     return { minutes, setpoint: null, off: true };

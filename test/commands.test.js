@@ -206,7 +206,7 @@ describe("commandes", () => {
 
     const slots = [{ minutes: 480, setpoint: 22, off: false }];
     const saved = await post({ setting: "schedule", value: { kind: "heat", days: [2], slots } });
-    assert.deepEqual(saved.program.heat[2], slots);
+    assert.deepEqual(saved.program.heat[2], slots.map((slot) => ({ ...slot, eco: false })));
     assert.equal(saved.program.active, true, "le suivi confirmé juste avant est conservé");
     assert.equal(saved.program.heat[3].length, 2, "les autres jours ne changent pas");
   });

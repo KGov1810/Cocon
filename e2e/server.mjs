@@ -24,7 +24,8 @@ import { fileURLToPath } from "node:url";
 
 import { AiringTimer, restartRooms, stopRooms } from "../src/airing.js";
 import { createAtlanticClient, resetTokenCache } from "../src/atlantic.js";
-import { resetSetupCache } from "../src/commands.js";
+import { readKnownState, resetSetupCache } from "../src/commands.js";
+import { EconomyTimer, sendEconomy } from "../src/economy.js";
 import { Notifier } from "../src/push.js";
 import { defaultSleep as sleep, handleApi } from "../src/worker.js";
 import { airingBinding, memoryStorage } from "../test/fixtures/airing.js";
@@ -137,7 +138,7 @@ async function serveFile(pathname, headers) {
 
 /**
  * Démarre le serveur sur un port libre, avec un faux cloud neuf.
- * @param {{ silent?: boolean, airingMs?: number }} [options] silent : Atlantic ne confirme jamais ; airingMs : durée réelle entre deux réveils du minuteur
+ * @param {{ silent?: boolean, airingMs?: number, economyMs?: number }} [options] silent : Atlantic ne confirme jamais ; airingMs, economyMs : durée réelle entre deux réveils du minuteur d'aération ou Éco
  * @returns {Promise<{ url: string, atlantic: object, apple: object, notifier: object, close: () => Promise<void> }>}
  */
 export async function startServer(options = {}) {
@@ -172,7 +173,17 @@ export async function startServer(options = {}) {
       stopRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now, sleep, stillWaiting }),
     restart: (rooms) => restartRooms(createAtlanticClient(ENV, { fetchImpl }), ENV, rooms, { now, sleep }),
   });
-  const env = { ...ENV, AIRING: airingBinding(timer, notifier) };
+  let economyAlarm = null;
+  const economyStorage = memoryStorage((at) => {
+    clearTimeout(economyAlarm);
+    if (at !== null) economyAlarm = setTimeout(() => economy.alarm(), options.economyMs ?? at - now());
+  });
+  const economy = new EconomyTimer(economyStorage, {
+    now,
+    readHome: () => readKnownState(createAtlanticClient(ENV, { fetchImpl }), ENV, now),
+    send: (roomId, on) => sendEconomy(createAtlanticClient(ENV, { fetchImpl }), ENV, roomId, on, { now, sleep }),
+  });
+  const env = { ...ENV, AIRING: airingBinding(timer, { notifier, economy }) };
   const headers = await readHeaders();
 
   const server = http.createServer(async (req, res) => {
@@ -201,6 +212,7 @@ export async function startServer(options = {}) {
     notifier,
     close: () => {
       clearTimeout(alarm);
+      clearTimeout(economyAlarm);
       return new Promise((resolve) => server.close(resolve));
     },
   };

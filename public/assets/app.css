@@ -1038,7 +1038,7 @@ dialog.sheet::backdrop {
 .slot__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .slot__actions .chip {
@@ -1047,7 +1047,7 @@ dialog.sheet::backdrop {
   padding: 0 8px;
 }
 
-@media (max-width: 400px) {
+@media (max-width: 480px) {
   .slot {
     grid-template-columns: auto 1fr;
   }

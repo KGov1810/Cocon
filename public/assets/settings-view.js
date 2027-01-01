@@ -7,7 +7,7 @@
  */
 
 import { el } from "./api.js";
-import { FAN_LABEL, MODE_LABEL, MODE_SHORT, conflictWith } from "./logic.js";
+import { FAN_LABEL, MODE_LABEL, MODE_SHORT, conflictWith, followsEco } from "./logic.js";
 import { programGroup } from "./program-editor.js";
 import { chip, option, sheetHead } from "./ui.js";
 
@@ -105,7 +105,7 @@ export function settingsView(room, kind, { rooms, busy, status, pendingMode, sen
         ? null
         : option(
             "Économie d'énergie",
-            "Limite la puissance de l'unité pour consommer moins. Coupez-la pour chauffer ou refroidir plus vite.",
+            `Limite la puissance de l'unité pour consommer moins. Coupez-la pour chauffer ou refroidir plus vite.${followsEco(room) ? " Le programme la règle aussi, selon ses heures Éco." : ""}`,
             room.economy,
             busy,
             toggle("economy"),

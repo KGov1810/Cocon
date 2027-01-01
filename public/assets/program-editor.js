@@ -46,7 +46,9 @@ export function programLine(room) {
 
 function daySummary(slots) {
   if (!slots.length) return "aucun changement";
-  return slots.map((s) => `${formatClock(s.minutes)} ${s.off ? "arrêt" : formatTemperature(s.setpoint)}`).join(", ");
+  return slots
+    .map((s) => `${formatClock(s.minutes)} ${s.off ? "arrêt" : formatTemperature(s.setpoint)}${s.eco ? " éco" : ""}`)
+    .join(", ");
 }
 
 /** Contenu du panneau Programme : suivre ou non, résumé du jour, accès à l'éditeur. */
@@ -96,7 +98,7 @@ function newSlot(slots, kind, program, ranges) {
   const minutes = last ? Math.min(last.minutes + 120, 1440 - program.limits.step) : 360;
   const preferred = kind === "cool" ? 24 : 20;
   const setpoint = Math.min(ranges[kind].max, Math.max(ranges[kind].min, preferred));
-  return { minutes, setpoint, off: false };
+  return { minutes, setpoint, off: false, ...(program.ecoAvailable && { eco: false }) };
 }
 
 function select(label, value, values, onchange, disabled) {
@@ -166,14 +168,25 @@ function slotRow(slot, index, ctx) {
         disabled: busy,
         ariaLabel: slot.off ? "Remplacer l'arrêt par une température" : "Remplacer par un arrêt",
         onclick: () =>
-          setSlot(slot.off ? { off: false, setpoint: kind === "cool" ? 24 : 20 } : { off: true, setpoint: null }),
+          setSlot(slot.off ? { off: false, setpoint: kind === "cool" ? 24 : 20 } : { off: true, setpoint: null, ...(program.ecoAvailable && { eco: false }) }),
       })
     : null;
+
+  const toggleEco =
+    program.ecoAvailable && !slot.off
+      ? chip("Éco", {
+          pressed: slot.eco,
+          disabled: busy,
+          ariaLabel: `Éco à partir de ${formatClock(slot.minutes)}`,
+          onclick: () => setSlot({ eco: !slot.eco }),
+        })
+      : null;
 
   return el("li", { class: "slot" }, [
     time,
     value,
     el("div", { class: "slot__actions" }, [
+      toggleEco,
       toggleOff,
       el(
         "button",
@@ -232,6 +245,13 @@ export function editorView(room, editor, { busy, status, onChange, onSave, onCan
     dirty ? el("p", { class: "group__help" }, "Enregistrez ou annulez pour changer de jour.") : null,
     el("section", { class: "group" }, [
       el("h3", {}, `Changements du ${DAY_LONG[day]}`),
+      program.ecoAvailable
+        ? el(
+            "p",
+            { class: "group__help" },
+            "Allumez Éco pour activer l'économie d'énergie à partir de cette heure. Elle se coupe au changement suivant sans Éco.",
+          )
+        : null,
       slots.length
         ? el("ol", { class: "slots" }, slots.map((slot, i) => slotRow(slot, i, ctx)))
         : el("p", { class: "group__help" }, "Aucun changement : la consigne du jour précédent continue."),

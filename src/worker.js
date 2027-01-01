@@ -14,6 +14,7 @@ import { AtlanticError, createAtlanticClient } from "./atlantic.js";
 import { clearedSessionCookie, identify, matchKey, sessionCookie } from "./auth.js";
 import { describeTrace, readState, runAbsence, runCommand } from "./commands.js";
 import { buildDiagnostic } from "./diagnostic.js";
+import { withEco } from "./economy.js";
 import { CommandError } from "./errors.js";
 import { readSubscription } from "./push.js";
 
@@ -30,13 +31,26 @@ const ROOM_ROUTE = /^\/api\/rooms\/(\d{1,12})$/;
 export const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const airingTimer = (env) => env.AIRING.getByName("home");
+const economyTimer = (env) => env.AIRING.getByName("economy");
 
 async function whenTimerAnswers(call) {
   try {
     return await call();
   } catch (err) {
-    console.error("Aération : minuteur indisponible", err?.message);
+    console.error("Minuteur indisponible", err?.message);
     return null;
+  }
+}
+
+const readEconomy = (env) => whenTimerAnswers(() => economyTimer(env).readEconomy());
+
+async function saveEconomy(env, roomId, { kind, days, slots }) {
+  if (!slots.every((slot) => typeof slot.eco === "boolean")) return;
+  try {
+    await economyTimer(env).saveEconomy(roomId, { kind, days, slots });
+  } catch (err) {
+    console.error("Éco : enregistrement impossible", err?.message);
+    throw new CommandError("COMMAND_FAILED", "Le programme est enregistré, mais pas les heures Éco. Enregistrez-le à nouveau.");
   }
 }
 
@@ -158,11 +172,13 @@ export async function handleApi(request, env, deps = {}) {
     const client = createAtlanticClient(env, deps); // aucun appel réseau avant la première requête
 
     if (route === "GET /api/state") {
-      const [state, airing] = await Promise.all([
+      const [state, airing, economy] = await Promise.all([
         readState(client, env, now),
         whenTimerAnswers(() => airingTimer(env).read()),
+        readEconomy(env),
       ]);
-      return json({ ...state, airing: publicAiring(airing) });
+      const rooms = state.rooms.map((room) => (room.program ? { ...room, program: withEco(room.program, economy, room.id) } : room));
+      return json({ ...state, rooms, airing: publicAiring(airing) });
     }
 
     const roomMatch = request.method === "POST" && url.pathname.match(ROOM_ROUTE);
@@ -181,6 +197,8 @@ export async function handleApi(request, env, deps = {}) {
       console.log("Commande", who.name, roomMatch[1], body.setting, result.status, `${result.elapsedMs} ms ·`, describeTrace(trace));
       if (body.setting === "mode") await whenTimerAnswers(() => airingTimer(env).release([roomId]));
       if (body.setting === "program") await whenTimerAnswers(() => airingTimer(env).follow(roomId, body.value));
+      if (body.setting === "schedule") await saveEconomy(env, roomId, body.value);
+      if (result.program) result.program = withEco(result.program, await readEconomy(env), roomId);
       return json(result, result.status === "confirmed" ? 200 : 202);
     }
 

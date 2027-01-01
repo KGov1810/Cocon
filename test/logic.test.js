@@ -15,6 +15,7 @@ import {
   describeRequest,
   formatClock,
   fillLevel,
+  followsEco,
   formatTemperature,
   isFlick,
   isRunning,
@@ -170,6 +171,16 @@ describe("programme : affichage", () => {
     assert.equal(describeNext({ day: 0, minutes: 360, setpoint: 20, off: false }, 2), "20° lundi à 06:00");
     assert.equal(describeNext({ day: 2, minutes: 1380, setpoint: null, off: true }, 2), "arrêt à 23:00");
     assert.equal(describeNext({ day: 6, minutes: 0, setpoint: null, off: true }, 5), "arrêt demain à 00:00");
+  });
+
+  it("dit si le programme suivi règle aussi l'économie d'énergie", () => {
+    const week = (eco) => [[{ minutes: 540, setpoint: 20, off: false, eco }]];
+    const program = { active: true, current: { kind: "heat" }, heat: week(true), cool: week(false) };
+    assert.equal(followsEco({ program }), true);
+    assert.equal(followsEco({ program: { ...program, current: { kind: "cool" } } }), false);
+    assert.equal(followsEco({ program: { ...program, active: false } }), false);
+    assert.equal(followsEco({ program: { ...program, current: null } }), false);
+    assert.equal(followsEco({}), false);
   });
 
   it("donne les jours visés par « appliquer à »", () => {

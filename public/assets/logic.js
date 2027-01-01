@@ -137,6 +137,9 @@ export function describeNext(next, today) {
   return `${what} ${when}à ${formatClock(next.minutes)}`;
 }
 
+export const followsEco = ({ program }) =>
+  Boolean(program?.active && program.current && program[program.current.kind].flat().some((slot) => slot.eco));
+
 /** Jours visés par « appliquer à » (0 = lundi). */
 export function daysFor(applyTo, day) {
   if (applyTo === "weekdays") return [0, 1, 2, 3, 4];

@@ -3,6 +3,8 @@ import { DurableObject } from "cloudflare:workers";
 import { AiringTimer, restartRooms, stopRooms } from "./airing.js";
 import { createAtlanticClient } from "./atlantic.js";
 import { parseAccessKeys } from "./auth.js";
+import { readKnownState } from "./commands.js";
+import { EconomyTimer, sendEconomy } from "./economy.js";
 import { Notifier } from "./push.js";
 import worker, { defaultSleep as sleep } from "./worker.js";
 
@@ -18,6 +20,11 @@ export class Airing extends DurableObject {
     stop: (rooms, stillWaiting) =>
       stopRooms(createAtlanticClient(this.env), this.env, rooms, { now: Date.now, sleep, stillWaiting }),
     restart: (rooms) => restartRooms(createAtlanticClient(this.env), this.env, rooms, { now: Date.now, sleep }),
+  });
+
+  economy = new EconomyTimer(this.ctx.storage, {
+    readHome: () => readKnownState(createAtlanticClient(this.env), this.env, Date.now),
+    send: (roomId, on) => sendEconomy(createAtlanticClient(this.env), this.env, roomId, on, { now: Date.now, sleep }),
   });
 
   read() {
@@ -44,8 +51,17 @@ export class Airing extends DurableObject {
     return this.timer.finish(restartedIds);
   }
 
-  alarm() {
-    return this.timer.alarm();
+  async alarm() {
+    await this.timer.alarm();
+    await this.economy.alarm();
+  }
+
+  readEconomy() {
+    return this.economy.read();
+  }
+
+  saveEconomy(roomId, change) {
+    return this.economy.save(roomId, change);
   }
 
   pushKey() {

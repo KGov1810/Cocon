@@ -22,6 +22,7 @@ iPhone (appli web Cocon)  →  Worker Cloudflare « cocon »  →  Cloud Atlanti
 | Tableau de bord : écran de la pièce | Une pièce à la fois, colorée selon son état : onglets, marche/arrêt, bandeau, consigne réglée au doigt, niveau et vague, lignes d'état, quatre tuiles, couleur de la barre d'état. | `public/assets/room-view.js` |
 | Tableau de bord : panneaux de réglages | Contenu des panneaux Mode, Vitesse, Volets, Options et Programme. | `public/assets/settings-view.js` |
 | Logique d'affichage et éléments partagés | Calculs sans DOM, testés (`test/logic.test.js`) ; icônes, choix, interrupteurs, poignée, en-tête, ligne d'état et fermeture des panneaux. | `public/assets/logic.js`, `public/assets/ui.js` |
+| Heures Éco | Retient les heures du programme où l'économie d'énergie doit être active, et envoie l'ordre à l'unité quand un changement du programme est passé. | `src/economy.js` |
 | Programme, absence et aération (interface) | Texte du bandeau de programme, éditeur jour par jour, texte du bandeau et fiche Absence, texte du bandeau et fiche Aérer. | `public/assets/program-editor.js`, `public/assets/absence-view.js`, `public/assets/airing-view.js` |
 | Notifications (interface) | Réglage du menu « … », inscription du téléphone, script de fond qui affiche les notifications reçues. | `public/assets/notifications.js`, `public/sw.js` |
 | Tests dans le navigateur | Serveur d'essai (application + vrai code du relais + faux cloud Atlantic en mémoire) et scénario Chromium : parcours, Atlantic qui ne confirme pas, mise en page, accessibilité (axe-core). | `e2e/` |
@@ -135,6 +136,19 @@ viennent de l'unité : pas de 15 min (295), au moins 60 min entre deux changemen
   dans un mode qui suit un programme (chaud, froid ou déshumidification).
 - **Affichage après confirmation** : la réponse à `program` et `schedule` contient le
   programme à jour. Le téléphone l'affiche jusqu'à ce qu'Atlantic le montre (90 s max).
+- **Heures Éco** : un créneau de l'unité ne contient qu'une consigne ou un arrêt. Cocon
+  garde donc les heures Éco à part, dans un second Durable Object de la même classe
+  (`getByName("economy")`), sous la forme jour et minute, par pièce et par programme.
+  `GET /api/state` et les réponses à `program` et `schedule` les ajoutent aux créneaux
+  (`eco`). Tant qu'une heure Éco existe, le minuteur relit l'état tous les quarts
+  d'heure (les horaires de l'unité sont au quart d'heure), soit 96 lectures par jour.
+  Pour chaque pièce allumée qui suit son programme, il compare le dernier changement
+  passé au dernier traité (`doneAt`) et n'écrit la capacité 100507 qu'une fois par
+  changement, si elle diffère : un choix à la main tient donc jusqu'au suivant. Rien
+  n'est envoyé pendant une absence, pour un créneau Arrêt, ni si le programme suivi
+  n'a aucune heure Éco. En cas d'échec, nouvel essai toutes les 3 min, 5 refus au plus
+  par changement. Une heure Éco dont le créneau a disparu (programme modifié dans
+  Cozytouch) est ignorée.
 - **Dérogation** : quand on change la consigne pendant un programme actif, le relais
   écrit d'abord la durée jusqu'au prochain changement (158, au plus 24 h), puis
   active la dérogation (157), puis écrit la consigne.

@@ -138,6 +138,15 @@ ou refroidir plus vite, et réactivez-le pour économiser.
   degrés entiers, ou **Arrêt**). *Appliquer à* recopie le jour sur « Lun–ven »,
   « Sam–dim » ou « Toute la semaine ». Les règles de l'unité s'appliquent : au plus
   8 changements par jour, et au moins 1 h entre deux.
+- **Éco** : allumé à côté d'une heure, il active l'*économie d'énergie* de l'unité à
+  partir de cette heure. Elle se coupe au changement suivant sans Éco. Par exemple,
+  Éco sur 21:30 et pas sur 09:00 : la pièce économise la nuit et retrouve toute sa
+  puissance le matin. Si aucun Éco n'est allumé dans la semaine, Cocon ne touche
+  jamais à ce réglage. Éco agit quand le programme est suivi et la pièce allumée. Un
+  changement à la main dans *Options* tient jusqu'au changement suivant du programme.
+  L'unité ne sait pas enregistrer ces heures : c'est le serveur de Cocon qui envoie
+  l'ordre, téléphone fermé. Si Atlantic est en panne, il part en retard. Et si vous
+  changez les horaires dans l'appli Cozytouch, rallumez Éco dans Cocon.
 - **Changer la consigne pendant que le programme tourne** la modifie à la main
   jusqu'au prochain changement prévu, puis le programme reprend.
 

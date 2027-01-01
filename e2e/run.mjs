@@ -362,6 +362,79 @@ async function programPanel(browser) {
   }
 }
 
+async function ecoHours(browser) {
+  console.log("Heures Éco du programme");
+  const server = await startServer({ economyMs: 800 });
+  const page = await openPage(browser);
+  const economy = page.locator("#sheet [role=switch]").nth(1);
+  const eco = page.locator("#sheet .slot .chip", { hasText: "Éco" });
+  const openEditor = async () => {
+    await page.click("#ribbon");
+    await page.waitForSelector("dialog#sheet[open]");
+    await page.locator("#sheet button", { hasText: "Modifier le programme" }).click();
+  };
+  const closeSheet = () => page.locator("#sheet button", { hasText: "Fermer" }).click();
+  try {
+    await signIn(page, server.url);
+
+    await step("économie coupée à la main, programme suivi", async () => {
+      await openTile(page, 3);
+      await economy.click();
+      await waitConfirmed(page, "#sheet .sheet__status");
+      assert.equal(await economy.getAttribute("aria-checked"), "false");
+      await closeSheet();
+      await page.click("#ribbon");
+      await page.locator("#sheet [role=switch]").click();
+      await waitConfirmed(page, "#sheet .sheet__status");
+      await closeSheet();
+    });
+
+    await step("allumer Éco sur chaque heure et enregistrer toute la semaine", async () => {
+      await openEditor();
+      assert.equal(await eco.count(), 2);
+      for (const i of [0, 1]) {
+        assert.equal(await eco.nth(i).getAttribute("aria-pressed"), "false");
+        await eco.nth(i).click();
+        assert.equal(await eco.nth(i).getAttribute("aria-pressed"), "true");
+      }
+      await page.locator("#sheet .chip", { hasText: "Toute la semaine" }).click();
+      await page.locator("#sheet button", { hasText: "Enregistrer" }).click();
+      await waitConfirmed(page, "#sheet .sheet__status");
+      await page.locator("#sheet .sheet__head .icon-button").click();
+      assert.match(await text(page, "#sheet"), /06:00 20° éco, 22:00 19° éco/);
+      await closeSheet();
+    });
+
+    await step("l'appli rouverte garde les heures Éco", async () => {
+      await page.reload();
+      await page.waitForSelector("#tabs .tab");
+      await openEditor();
+      assert.equal(await page.locator("#sheet .slot .chip[aria-pressed=true]").count(), 2);
+      await page.locator("#sheet .sheet__head .icon-button").click();
+      await closeSheet();
+    });
+
+    await step("le serveur active l'économie tout seul, et les Options le disent", async () => {
+      await openTile(page, 3);
+      await page.locator('#sheet [role=switch][aria-checked="true"]').waitFor({ timeout: 30_000 });
+      assert.equal(await economy.getAttribute("aria-checked"), "true");
+      assert.match(await text(page, "#sheet"), /selon ses heures Éco/);
+      await closeSheet();
+    });
+
+    await step("une heure passée en Arrêt n'a plus de bouton Éco", async () => {
+      await openEditor();
+      await page.locator("#sheet .slot .chip", { hasText: "Arrêt" }).first().click();
+      assert.equal(await eco.count(), 1);
+    });
+
+    await step("aucune erreur dans la console", async () => assert.deepEqual(page.errors, []));
+  } finally {
+    await page.context().close();
+    await server.close();
+  }
+}
+
 async function airing(browser) {
   console.log("Aération");
   const server = await startServer({ airingMs: 7_000 });
@@ -820,6 +893,7 @@ let failed = false;
 try {
   await journey(browser, server.url);
   await programPanel(browser);
+  await ecoHours(browser);
   await airing(browser);
   await airingTrouble(browser);
   await notifications();

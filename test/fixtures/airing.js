@@ -1,4 +1,5 @@
 import { AiringTimer } from "../../src/airing.js";
+import { EconomyTimer } from "../../src/economy.js";
 
 export function memoryStorage(onAlarm = () => {}) {
   const values = new Map();
@@ -17,6 +18,9 @@ export function memoryStorage(onAlarm = () => {}) {
       this.alarmAt = at;
       onAlarm(at);
     },
+    async getAlarm() {
+      return this.alarmAt;
+    },
     async deleteAlarm() {
       this.alarmAt = null;
       onAlarm(null);
@@ -24,13 +28,21 @@ export function memoryStorage(onAlarm = () => {}) {
   };
 }
 
-export function airingBinding(timer, notifier) {
+const idleEconomy = () => new EconomyTimer(memoryStorage(), { readHome: async () => ({ rooms: [], absence: {} }), send: async () => true });
+
+export function airingBinding(timer, { notifier, economy = idleEconomy() } = {}) {
   if (notifier) {
     timer.pushKey = () => notifier.publicKey();
     timer.subscribe = (device) => notifier.add(device);
     timer.unsubscribe = (endpoint) => notifier.remove(endpoint);
   }
-  return { getByName: () => timer };
+  const economyObject = {
+    readEconomy: () => economy.read(),
+    saveEconomy: (roomId, change) => economy.save(roomId, change),
+  };
+  return { getByName: (name) => (name === "economy" ? economyObject : timer) };
 }
 
-export const idleAiring = () => airingBinding(new AiringTimer(memoryStorage(), { stop: async () => [], restart: async () => [], notify: async () => {} }));
+export const idleTimer = () => new AiringTimer(memoryStorage(), { stop: async () => [], restart: async () => [], notify: async () => {} });
+
+export const idleAiring = () => airingBinding(idleTimer());

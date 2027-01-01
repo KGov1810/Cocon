@@ -81,7 +81,7 @@ function house(overrides = {}) {
       return new Response(null, { status: apple.status });
     },
   });
-  env.AIRING = airingBinding(timer, notifier);
+  env.AIRING = airingBinding(timer, { notifier });
 
   const call = async (method, path, body) => {
     const res = await handleApi(
