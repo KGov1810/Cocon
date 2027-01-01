@@ -148,11 +148,13 @@ export async function startServer(options = {}) {
   const fetchImpl = fakeAtlantic(options, atlantic);
   let alarm = null;
   let skippedMs = 0;
+  let requestsInProgress = 0;
   const now = () => Date.now() + skippedMs;
   const storage = memoryStorage((at) => {
     clearTimeout(alarm);
     if (at === null) return;
     const ring = () => {
+      if (requestsInProgress) return (alarm = setTimeout(ring, 200));
       skippedMs += Math.max(0, at - now());
       timer.alarm();
     };
@@ -194,9 +196,11 @@ export async function startServer(options = {}) {
       body: req.method === "GET" || req.method === "HEAD" ? undefined : Readable.toWeb(req),
       duplex: "half",
     });
-    const response = url.pathname.startsWith("/api/")
-      ? await handleApi(request, env, { fetchImpl, now })
-      : await serveFile(url.pathname, headers);
+    requestsInProgress += 1;
+    const response = await (url.pathname.startsWith("/api/")
+      ? handleApi(request, env, { fetchImpl, now })
+      : serveFile(url.pathname, headers)
+    ).finally(() => (requestsInProgress -= 1));
     const out = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
     if (cookies.length) out["set-cookie"] = cookies;

@@ -229,7 +229,7 @@ réseau, et ne lisent pas `.dev.vars`.
 
 ```bash
 npx playwright install chromium  # une seule fois : télécharge le navigateur de test
-npm run e2e                      # environ 1 min 20 s
+npm run e2e                      # environ 4 min
 ```
 
 ## Crédits

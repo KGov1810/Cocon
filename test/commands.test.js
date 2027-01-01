@@ -567,6 +567,11 @@ describe("commandes : Atlantic applique l'ordre sans le dire à temps", () => {
     assert.equal(atlantic.counts.writes, 1);
   });
 
+  it("ordre accepté, puis suivi coupé et rien de visible : « pas encore confirmé »", async () => {
+    const atlantic = slowAtlantic({ onWrite: (reply) => reply(201, 501), onPoll: () => new Error("coupure"), appliedAfterReads: null });
+    assert.equal((await run(atlantic, { setting: "mode", value: "off" })).status, 202);
+  });
+
   it("erreur 500 mais ordre appliqué : confirmé", async () => {
     const atlantic = slowAtlantic({ onWrite: (reply) => reply(500, {}) });
     assert.equal((await run(atlantic, { setting: "mode", value: "off" })).status, 200);
@@ -703,5 +708,105 @@ describe("commandes : Atlantic applique l'ordre sans le dire à temps", () => {
     assert.equal(status, 200);
     assert.ok(atlantic.counts.writes >= 2 && atlantic.counts.writes <= 3, `${atlantic.counts.writes} écritures`);
     assert.ok(ms < 1000, `${ms} ms`);
+  });
+
+  describe("plusieurs ordres et une réponse qui traîne", () => {
+    const applied = (ms) => (setup, order) =>
+      setTimeout(() => {
+        setup.devices.find((d) => d.deviceId === order.deviceId).capabilities.find((c) => c.capabilityId === order.capabilityId).value = order.value;
+      }, ms);
+
+    async function runLive(body, { chambre = {}, onOrder = applied(200), answer = never } = {}) {
+      const setup = makeSetup({ chambre });
+      const orders = [];
+      const reply = (status, value) => new Response(JSON.stringify(value), { status });
+      const fetchImpl = async (url, init = {}) => {
+        const { pathname } = new URL(url);
+        if (pathname === "/users/token") return reply(200, { access_token: "jeton", expires_in: 3600 });
+        if (pathname.endsWith("/setupviewv2")) return reply(200, [structuredClone(setup)]);
+        if (!pathname.endsWith("/writecapability")) return reply(200, { state: 1 });
+        const order = JSON.parse(init.body);
+        orders.push({ ...order, at: Date.now() });
+        onOrder(setup, order, orders.length);
+        return answer(reply, orders.length);
+      };
+      const started = Date.now();
+      const scale = 20;
+      const res = await handleApi(command(1001, body), ENV, {
+        fetchImpl,
+        now: () => started + (Date.now() - started) * scale,
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms / scale)),
+        slowMs: 3000 / scale,
+      });
+      return { status: res.status, body: await res.json(), orders, seconds: ((Date.now() - started) * scale) / 1000 };
+    }
+
+    it("consigne pendant un programme : confirmée en moins de 12 s quand Atlantic l'applique en 4 s", async () => {
+      const { status, orders, seconds } = await runLive({ setting: "setpoint", value: 21 }, { chambre: { 184: "1" } });
+      assert.equal(status, 200);
+      assert.deepEqual(orders.map((order) => order.capabilityId), [158, 157, 40]);
+      assert.ok(seconds < 12, `${seconds} s`);
+    });
+
+    it("programme de toute la semaine : confirmé en moins de 15 s quand Atlantic l'applique en 4 s", async () => {
+      const value = { kind: "heat", days: [0, 1, 2, 3, 4, 5, 6], slots: [{ minutes: 390, setpoint: 21 }] };
+      const { status, orders, seconds } = await runLive({ setting: "schedule", value });
+      assert.equal(status, 200);
+      assert.equal(orders.length, 7);
+      assert.ok(seconds < 15, `${seconds} s`);
+    });
+
+    it("erreur des serveurs sur une étape, jamais appliquée : les suivantes ne partent pas", async () => {
+      const { status, orders } = await runLive(
+        { setting: "setpoint", value: 21 },
+        { chambre: { 184: "1" }, onOrder: () => {}, answer: (reply) => reply(500, {}) },
+      );
+      assert.equal(status, 502);
+      assert.equal(orders.length, 1);
+    });
+
+    it("erreur des serveurs sur une étape pourtant appliquée : les suivantes partent", async () => {
+      const { status, orders } = await runLive(
+        { setting: "setpoint", value: 21 },
+        { chambre: { 184: "1" }, onOrder: applied(0), answer: (reply) => reply(500, {}) },
+      );
+      assert.equal(status, 200);
+      assert.equal(orders.length, 3);
+    });
+
+    it("dernière étape perdue : pas confirmée, même si les premières se voient", async () => {
+      const { status } = await runLive(
+        { setting: "setpoint", value: 21 },
+        { chambre: { 184: "1" }, onOrder: (setup, order, count) => count < 3 && applied(50)(setup, order) },
+      );
+      assert.equal(status, 202);
+    });
+
+    it("consigne déjà affichée avant l'ordre : les étapes précédentes ne la prouvent pas", async () => {
+      const { status } = await runLive({ setting: "setpoint", value: 26 }, { chambre: { 184: "1" } });
+      assert.equal(status, 202);
+    });
+
+    it("erreur des serveurs sur une étape déjà en place : les suivantes partent", async () => {
+      const { status, orders } = await runLive(
+        { setting: "setpoint", value: 21 },
+        { chambre: { 184: "1", 157: "1" }, onOrder: applied(0), answer: (reply) => reply(500, {}) },
+      );
+      assert.equal(status, 200);
+      assert.equal(orders.length, 3);
+    });
+
+    for (const late of [1, 3]) it(`refus en retard de l'étape ${late} : il est dit`, async () => {
+      const { status, body } = await runLive(
+        { setting: "setpoint", value: 21 },
+        {
+          chambre: { 184: "1" },
+          onOrder: () => {},
+          answer: (reply, count) => (count === late ? new Promise((resolve) => setTimeout(() => resolve(reply(400, {})), 220)) : never()),
+        },
+      );
+      assert.equal(status, 502);
+      assert.equal(body.error.code, "COMMAND_REFUSED");
+    });
   });
 });

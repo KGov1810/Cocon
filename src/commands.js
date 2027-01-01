@@ -35,6 +35,7 @@ const CONFIRMED_MS = 90_000;
 const EXECUTION_WAIT_MAX_MS = 12_000;
 
 const SLOW_ANSWER_MS = 3000;
+const SHORTER_WAIT_AFTER_A_SLOW_ANSWER = 6;
 const HOME_CHECK_DELAYS_MS = [0, 2000, 3000, 4000];
 const HOME_WATCH_MS = 9000;
 
@@ -114,10 +115,10 @@ export async function readKnownState(client, env, now) {
   return { rooms: readRooms(setup, now()), absence: readAbsence(setup) };
 }
 
-function patiently(run, promise) {
+function patiently(run, promise, patienceMs = run.slowMs) {
   let timer;
   const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new AtlanticError("TIMEOUT", "Le cloud Atlantic tarde à répondre.")), run.slowMs);
+    timer = setTimeout(() => reject(new AtlanticError("TIMEOUT", "Le cloud Atlantic tarde à répondre.")), patienceMs);
   });
   promise.catch(() => {});
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
@@ -145,23 +146,29 @@ async function homeShows(run, shows) {
   return shows(await patiently(run, run.reading));
 }
 
-async function watchHome(run, { shows, canProve, doubt, sending = null }) {
+async function watchHome(run, { shows, canProve, doubt, sendings }) {
   let reason = doubt;
-  let answer = null;
-  sending?.then((executionId) => (answer = { executionId }), (err) => (reason = err));
+  const answers = [];
+  for (const sending of sendings) {
+    sending.then(
+      (executionId) => answers.push(executionId),
+      (err) => (reason = isDoubtful(reason) ? err : reason),
+    );
+  }
+  const allAnswered = () => answers.length === sendings.length;
+  const checkAnswer = async () => (sendings.length === 1 && answers[0] ? checkExecution(run, answers[0]) : "pending");
   run.watchEnd ??= run.now() + HOME_WATCH_MS;
-  const checkAnswer = async () => (answer?.executionId ? checkExecution(run, answer.executionId) : "pending");
   for (const delay of HOME_CHECK_DELAYS_MS) {
     if (delay > 0 && run.now() + delay > run.watchEnd) break;
     await run.sleep(delay);
     if (!isDoubtful(reason)) throw reason;
-    if (answer?.executionId === null) return "confirmed";
+    if (answers[0] === null) return "confirmed";
     const [execution, home] = await Promise.allSettled([checkAnswer(), canProve && homeShows(run, shows)]);
     if (home.value === true) return "confirmed";
     if (execution.value && execution.value !== "pending") return execution.value;
     if ([execution, home].some((check) => check.reason && !isDoubtful(check.reason))) break;
   }
-  if (answer || reason.code === "TIMEOUT") return "pending";
+  if (allAnswered() || reason.code === "TIMEOUT") return "pending";
   throw reason;
 }
 
@@ -222,25 +229,45 @@ function recordWrites(roomId, writes, confirmed, now) {
   }
 }
 
-async function applyWrite(run, deviceId, write, { isStep = false } = {}) {
-  const sending = send(run, deviceId, write);
-  try {
-    return await waitForExecution(run, await patiently(run, sending));
-  } catch (doubt) {
-    if (!isDoubtful(doubt)) throw doubt;
-    const shows = showsWrites(deviceId, [write]);
-    return watchHome(run, { shows, canProve: isStep || !shows(run.before), doubt, sending });
+async function sendAll(run, deviceId, writes, doubt = null) {
+  const sent = { sendings: [], executions: [], doubt };
+  for (const write of writes) {
+    const sending = send(run, deviceId, write);
+    sent.sendings.push(sending);
+    try {
+      sent.executions.push(await patiently(run, sending, sent.doubt ? run.slowMs / SHORTER_WAIT_AFTER_A_SLOW_ANSWER : run.slowMs));
+    } catch (err) {
+      if (!isDoubtful(err)) throw err;
+      sent.doubt ??= err;
+    }
   }
+  return sent;
 }
 
 /**
  * Écritures dépendantes (ex. durée de dérogation, puis dérogation, puis
- * consigne) : chacune attend la confirmation de la précédente.
+ * consigne) : chacune attend la confirmation de la précédente. Si Atlantic tarde
+ * à répondre, les suivantes partent sans attendre et sont vérifiées ensemble.
  */
-async function runInOrder(run, roomId, writes) {
+async function runInOrder(run, deviceId, writes) {
   const outcomes = [];
-  for (const write of writes) {
-    const outcome = await applyWrite(run, roomId, write, { isStep: write !== writes.at(-1) });
+  for (let i = 0; i < writes.length; i += 1) {
+    const sending = send(run, deviceId, writes[i]);
+    let outcome;
+    try {
+      outcome = await waitForExecution(run, await patiently(run, sending));
+    } catch (doubt) {
+      if (!isDoubtful(doubt)) throw doubt;
+      const end = doubt.code === "TIMEOUT" ? writes.length : i + 1;
+      const { sendings } = await sendAll(run, deviceId, writes.slice(i + 1, end), doubt);
+      outcome = await watchHome(run, {
+        shows: showsWrites(deviceId, writes.slice(i, end)),
+        canProve: !showsWrites(deviceId, writes.slice(-1))(run.before),
+        doubt,
+        sendings: [sending, ...sendings],
+      });
+      i = end - 1;
+    }
     if (outcome === "failed") return ["failed"];
     outcomes.push(outcome);
   }
@@ -252,28 +279,20 @@ async function runInOrder(run, roomId, writes) {
  * on suit la dernière jusqu'au bout, puis on vérifie les autres une seule fois.
  * Suivre chaque jour séparément dépasserait vite le quota d'Atlantic (≈ 30 req/min).
  */
-async function runAsBatch(run, roomId, writes) {
-  const executions = [];
-  let doubt = null;
-  const noteDoubt = (err) => {
+async function runAsBatch(run, deviceId, writes) {
+  const { sendings, executions, doubt } = await sendAll(run, deviceId, writes);
+  const shows = showsWrites(deviceId, writes);
+  const watch = (reason) => watchHome(run, { shows, canProve: !shows(run.before), doubt: reason, sendings });
+  if (doubt) return [await watch(doubt)];
+  try {
+    const last = await waitForExecution(run, executions.at(-1));
+    const others = [];
+    for (const executionId of executions.slice(0, -1)) others.push(await checkExecution(run, executionId));
+    return [...others, last];
+  } catch (err) {
     if (!isDoubtful(err)) throw err;
-    doubt = err;
-  };
-  for (const write of writes) {
-    await patiently(run, send(run, roomId, write)).then((executionId) => executions.push(executionId), noteDoubt);
+    return [await watch(err)];
   }
-  if (!doubt) {
-    try {
-      const last = await waitForExecution(run, executions.at(-1));
-      const others = [];
-      for (const executionId of executions.slice(0, -1)) others.push(await checkExecution(run, executionId));
-      return [...others, last];
-    } catch (err) {
-      noteDoubt(err);
-    }
-  }
-  const shows = showsWrites(roomId, writes);
-  return [await watchHome(run, { shows, canProve: !shows(run.before), doubt })];
 }
 
 /**
@@ -342,7 +361,7 @@ async function applyAbsence(run, setup, window) {
   } catch (doubt) {
     if (!isDoubtful(doubt)) throw doubt;
     const shows = showsAbsence(window);
-    return watchHome(run, { shows, canProve: !shows(setup), doubt, sending });
+    return watchHome(run, { shows, canProve: !shows(setup), doubt, sendings: [sending] });
   }
 }
 
@@ -366,8 +385,8 @@ export async function runAbsence(client, env, request, { now, sleep, slowMs }) {
     // Cozytouch. Un refus du hub n'annule pas l'absence : elle reste « en attente ».
     if (outcome === "confirmed") {
       const copy = { capabilityId: ABSENCE_CAP.window, value: windowValue(window) };
-      outcome = await applyWrite(run, hub.deviceId, copy, { isStep: true }).catch((err) => {
-        if (err instanceof CommandError) return "pending";
+      [outcome] = await runInOrder(run, hub.deviceId, [copy]).catch((err) => {
+        if (err instanceof CommandError) return ["pending"];
         throw err;
       });
     }

@@ -195,7 +195,8 @@ export async function handleApi(request, env, deps = {}) {
         { now, sleep, slowMs },
       );
       console.log("Commande", who.name, roomMatch[1], body.setting, result.status, `${result.elapsedMs} ms ·`, describeTrace(trace));
-      if (body.setting === "mode") await whenTimerAnswers(() => airingTimer(env).release([roomId]));
+      const settled = result.status === "confirmed" || body.value === "off";
+      if (body.setting === "mode" && settled) await whenTimerAnswers(() => airingTimer(env).release([roomId]));
       if (body.setting === "program") await whenTimerAnswers(() => airingTimer(env).follow(roomId, body.value));
       if (body.setting === "schedule") await saveEconomy(env, roomId, body.value);
       if (result.program) result.program = withEco(result.program, await readEconomy(env), roomId);

@@ -48,7 +48,8 @@ export class EconomyTimer {
     const plan = plans[roomId] ?? { heat: emptyWeek(), cool: emptyWeek() };
     for (const day of days) plan[kind][day] = slots.filter((slot) => slot.eco && !slot.off).map((slot) => slot.minutes);
     if ([plan.heat, plan.cool].flat(2).length) {
-      plans[roomId] = { ...plan, revision: (plan.revision ?? 0) + 1, doneAt: 0, tries: 0 };
+      const doneAt = plan.doneOn == null ? 0 : plan.doneAt;
+      plans[roomId] = { ...plan, revision: (plan.revision ?? 0) + 1, doneAt, tries: 0 };
     } else {
       delete plans[roomId];
     }
@@ -76,12 +77,16 @@ export class EconomyTimer {
 
   async apply(room, plans) {
     const wanted = wantedEconomy(room, plans);
-    const { revision, doneAt, tries } = plans[room.id];
-    if (!wanted || wanted.startedAt <= doneAt) return true;
+    const { revision, doneAt, doneOn, tries } = plans[room.id];
+    if (!wanted || (wanted.startedAt <= doneAt && (doneOn ?? wanted.on) === wanted.on)) return true;
     const done = room.economy === wanted.on || (await this.trySend(room.id, wanted.on));
     const abandoned = !done && tries + 1 >= MAX_TRIES;
     if (abandoned) console.error("Éco : abandonné jusqu'au prochain changement", room.id);
-    await this.note(room.id, revision, done || abandoned ? { doneAt: wanted.startedAt, tries: 0 } : { tries: tries + 1 });
+    await this.note(
+      room.id,
+      revision,
+      done || abandoned ? { doneAt: wanted.startedAt, doneOn: done ? wanted.on : null, tries: 0 } : { tries: tries + 1 },
+    );
     return done || abandoned;
   }
 

@@ -64,8 +64,8 @@ pas touchés par ces déploiements.
 
 **Programmation horaire stockée dans l'appareil.**
 L'API lit et écrit le programme hebdomadaire de chaque unité. Il s'exécute même si
-le téléphone ou Cloudflare sont indisponibles : aucun serveur de tâches planifiées
-n'est nécessaire.
+le téléphone ou Cloudflare sont indisponibles. Seules les heures Éco et l'aération,
+que l'unité ne sait pas enregistrer, dépendent d'un minuteur chez Cloudflare.
 
 ## Déroulement d'une commande
 
@@ -88,7 +88,9 @@ Téléphone                    Relais                               Atlantic
   l'envoi ou son suivi reste 3 s sans réponse (ou échoue avec une erreur de ses
   serveurs), le relais relit l'état du logement, 4 fois au plus en 9 s, tout en
   attendant encore la réponse. L'ordre est confirmé dès que la valeur s'y voit. Il
-  n'est jamais renvoyé. Une valeur déjà affichée avant l'ordre ne prouve rien : la
+  n'est jamais renvoyé. Quand une commande compte plusieurs ordres (dérogation puis
+  consigne, ou un ordre par jour de programme), les suivants partent toutes les 0,5 s
+  dès que l'un tarde, et tous sont vérifiés ensemble. Une valeur déjà affichée avant l'ordre ne prouve rien : la
   commande reste alors « en attente ». L'absence suit la même règle.
 - **Une commande à la fois par pièce.** Les choix de la pièce sont désactivés
   pendant l'envoi, et l'écran dit ce qui a été demandé à Atlantic.
@@ -143,8 +145,9 @@ viennent de l'unité : pas de 15 min (295), au moins 60 min entre deux changemen
   (`eco`). Tant qu'une heure Éco existe, le minuteur relit l'état tous les quarts
   d'heure (les horaires de l'unité sont au quart d'heure), soit 96 lectures par jour.
   Pour chaque pièce allumée qui suit son programme, il compare le dernier changement
-  passé au dernier traité (`doneAt`) et n'écrit la capacité 100507 qu'une fois par
-  changement, si elle diffère : un choix à la main tient donc jusqu'au suivant. Rien
+  passé au dernier traité (`doneAt`, `doneOn`) et n'écrit la capacité 100507 qu'une fois
+  par changement, si elle diffère : un choix à la main tient donc jusqu'au suivant, même
+  si on enregistre un autre jour. Il est remplacé si on change Éco sur l'heure en cours. Rien
   n'est envoyé pendant une absence, pour un créneau Arrêt, ni si le programme suivi
   n'a aucune heure Éco. En cas d'échec, nouvel essai toutes les 3 min, 5 refus au plus
   par changement. Une heure Éco dont le créneau a disparu (programme modifié dans
@@ -204,12 +207,13 @@ Téléphone            Worker                          Minuteur (Durable Object)
 - **Arrêt vérifié** : une pièce n'est « en pause » qu'une fois son arrêt confirmé
   (`stopped`). Sinon (Atlantic saturé, ordre accepté mais pas exécuté), le minuteur se
   réveille toutes les 30 s pour renvoyer l'ordre, trois fois au plus, puis alerte. Un
-  refus net ou une erreur 5xx retire la pièce aussitôt et s'affiche.
+  refus net retire la pièce aussitôt et s'affiche ; une erreur 5xx aussi, après une
+  dizaine de secondes de vérification dans l'état du logement.
 - **Nouvelle demande pendant une aération** : elle est acceptée et sa durée remplace
   l'ancienne. Les pièces déjà en pause gardent le mode retenu au départ.
 - **Au réveil**, une pièce n'est rallumée que si elle est encore à l'arrêt : un mode
   choisi entre-temps à la télécommande est gardé. Un mode choisi dans Cocon retire la
-  pièce de l'aération. Une pièce dont le programme prévoyait un arrêt pendant la pause
+  pièce de l'aération dès qu'il est confirmé ; sinon le rallumage prévu reste en place. Une pièce dont le programme prévoyait un arrêt pendant la pause
   reste à l'arrêt.
 - **« Rallumer maintenant »** écrit toujours le mode, sans se fier à la vue d'Atlantic :
   juste après l'arrêt, elle peut encore montrer les pièces allumées. Si Atlantic ne

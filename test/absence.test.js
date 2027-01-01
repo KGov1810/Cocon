@@ -185,7 +185,7 @@ describe("absence : Atlantic l'enregistre sans le dire à temps", () => {
   const window = { start: NOW_S, end: NOW_S + 86400 };
   const timeout = () => Object.assign(new Error("trop long"), { name: "TimeoutError" });
 
-  async function save({ applied, failure = () => Promise.reject(timeout()) }) {
+  async function save({ applied, failure = () => Promise.reject(timeout()), time = fakeTime() }) {
     const setup = makeSetup();
     const { fetchImpl, puts, writes } = fakeAtlantic({ setup });
     const slow = async (url, init = {}) => {
@@ -198,7 +198,7 @@ describe("absence : Atlantic l'enregistre sans le dire à temps", () => {
       }
       return failure();
     };
-    const res = await handleApi(setAbsence(window), ENV, { fetchImpl: slow, ...fakeTime(), slowMs: 20 });
+    const res = await handleApi(setAbsence(window), ENV, { fetchImpl: slow, ...time, slowMs: 20 });
     return { status: res.status, body: await res.json(), puts, writes };
   }
 
@@ -211,6 +211,15 @@ describe("absence : Atlantic l'enregistre sans le dire à temps", () => {
 
   it("n'attend pas la fin d'une réponse qui traîne", { timeout: 2000 }, async () => {
     assert.equal((await save({ applied: true, failure: () => new Promise(() => {}) })).status, 200);
+  });
+
+  it("réponse favorable en retard : l'absence est confirmée et recopiée sur le hub", async () => {
+    const late = () => new Promise((resolve) => setTimeout(() => resolve(new Response(null, { status: 204 })), 30));
+    const time = { now: fakeTime().now, sleep: () => new Promise((resolve) => setTimeout(resolve, 15)) };
+    const { status, puts, writes } = await save({ applied: false, failure: late, time });
+    assert.equal(status, 200);
+    assert.equal(puts.length, 1);
+    assert.equal(writes.length, 1);
   });
 
   it("dit « pas encore confirmé » si rien ne se voit, et ne touche pas au hub", async () => {

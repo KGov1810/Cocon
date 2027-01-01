@@ -758,6 +758,27 @@ describe("aération : départ refusé ou incertain", () => {
     assert.deepEqual(modes(home), ["4", "3"]);
   });
 
+  it("pièce rallumée à la main mais ordre perdu : le rallumage prévu est conservé", async () => {
+    const home = house();
+    await home.air();
+    home.cloud.silent.add(CHAMBRE);
+    assert.equal((await home.command(CHAMBRE, "mode", "heat")).status, 202);
+    assert.equal(home.cloud.value(CHAMBRE, MODE), "0");
+    home.cloud.silent.clear();
+    await home.ring();
+    assert.deepEqual(modes(home), ["4", "3"]);
+  });
+
+  it("arrêt demandé à la main, pas encore confirmé : la pièce ne se rallume pas", async () => {
+    const home = house();
+    await home.air();
+    home.cloud.silent.add(CHAMBRE);
+    assert.equal((await home.command(CHAMBRE, "mode", "off")).status, 202);
+    home.cloud.silent.clear();
+    await home.ring();
+    assert.deepEqual(modes(home), ["0", "3"]);
+  });
+
   const startWith = (home, fetchImpl) =>
     handleApi(
       new Request(`${ORIGIN}/api/airing`, { method: "POST", headers: { Origin: ORIGIN, Cookie: `cocon_key=${KEY}` }, body: JSON.stringify({ minutes: 10 }) }),

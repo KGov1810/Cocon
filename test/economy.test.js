@@ -258,6 +258,16 @@ describe("éco : à l'heure dite", () => {
     assert.equal(home.isEconomyOn(), true);
   });
 
+  it("un changement à la main tient aussi quand on modifie un autre jour du programme", async () => {
+    const home = house({ start: MONDAY_20H + 14 * HOUR });
+    await home.save(NIGHT);
+    await home.runUntil(home.now() + 20 * MINUTE);
+    home.set(SALON, ECONOMY, "1");
+    await home.save(NIGHT.map((slot) => ({ ...slot, setpoint: 21 })), { days: [6] });
+    await home.runUntil(home.now() + 20 * MINUTE);
+    assert.equal(home.isEconomyOn(), true);
+  });
+
   for (const [title, off, on] of [
     ["pièce à l'arrêt", [MODE, "0"], [MODE, "4"]],
     ["programme non suivi", [PROGRAM, "0"], [PROGRAM, "1"]],
@@ -338,6 +348,19 @@ describe("éco : quand Atlantic ne suit pas", () => {
     assert.equal(home.economyWrites(), 5);
     home.cloud.refuse = false;
     await home.runUntil(MONDAY_20H + 26 * HOUR);
+    assert.equal(home.isEconomyOn(), true);
+  });
+
+  it("après un abandon, enregistrer à nouveau relance les essais", async () => {
+    const home = house({ start: MONDAY_20H + 3 * HOUR });
+    home.set(SALON, ECONOMY, "0");
+    await home.save(NIGHT);
+    home.cloud.refuse = true;
+    await home.runUntil(home.now() + 2 * HOUR);
+    assert.equal(home.economyWrites(), 5);
+    home.cloud.refuse = false;
+    await home.save(NIGHT);
+    await home.runUntil(home.now() + MINUTE);
     assert.equal(home.isEconomyOn(), true);
   });
 

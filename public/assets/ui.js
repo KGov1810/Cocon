@@ -16,7 +16,6 @@ const ICONS = {
   power: "M12 3v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0",
   refresh: "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
   more: "M5 12h.01M12 12h.01M19 12h.01",
-  sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   back: "M15 18l-6-6 6-6",
   remove: "M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M10 7V4h4v3",
   // Modes

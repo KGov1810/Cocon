@@ -828,6 +828,10 @@ async function layouts(browser, url) {
       await signIn(page, url);
       const { scroll, inner } = await page.evaluate(() => ({ scroll: document.documentElement.scrollHeight, inner: innerHeight }));
       assert.equal(scroll, inner);
+      const spare = await page.evaluate(() =>
+        [...document.querySelectorAll(".tab__sub")].map((text) => text.parentElement.offsetWidth - text.getBoundingClientRect().width),
+      );
+      assert.ok(spare.length === 2 && spare.every((width) => width >= 4), `texte des onglets trop large : ${spare}`);
       assert.deepEqual(page.errors, []);
       await page.context().close();
     });
