@@ -15,6 +15,9 @@
     "playwright": "^1.56.0",
     "wrangler": "^4"
   },
+  "overrides": {
+    "ws": "^8.23.4"
+  },
   "engines": {
     "node": ">=20"
   }
